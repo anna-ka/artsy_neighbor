@@ -414,11 +414,11 @@ which is mechanical and done once, up front.
           has one (made in another tab meanwhile), the form now opens
           that profile with a message, instead of showing an error on
           a field it doesn't have.
-          Noticed meanwhile (not from the audit): `mix test` prints an
-          unused-default warning for `insert_conversation/3` in
-          `test/artsy_neighbor_web/live/conversation_live/index_test.exs`;
-          and a `UserLive.Settings` test logs a `FunctionClauseError` on
-          `{:email, ...}` (the tests pass).
+          Noticed meanwhile (not from the audit): a `UserLive.Settings`
+          test logs a `FunctionClauseError` on `{:email, ...}` (the
+          tests pass). (The unused-default warning for
+          `insert_conversation/3` in the inbox page's tests was fixed
+          with C-1.)
           S-3 (a vendor could put a work on another artist's page,
           or in another artist's collection): *DONE* 2026-11-23, the
           S-2 way. `Product.changeset/2` no longer takes `artist_id`:
@@ -502,11 +502,43 @@ which is mechanical and done once, up front.
           page (`order_live/detail.ex`), and the admin artist form and
           product page (`admin_artist_live/form.ex`,
           `admin_product_live/show.ex`). Check them with C-1 to C-3.
-          NEXT: C-1 to C-3.
+          C-1 (the inbox crashed on the deployed site for any vendor
+          with a customer conversation): *DONE* 2026-11-27. The
+          template asked `Mix.env()` while drawing the page, and a
+          release has no Mix. The page now reads it once while
+          compiling (`@dev_tools`) and passes it to the template as an
+          assign; the dev-only delete button stays (handy for clearing
+          test conversations). A new test
+          (`test/artsy_neighbor/no_mix_at_run_time_test.exs`) reads
+          the code's structure and fails on any use of Mix inside a
+          `def`/`defp` or template under `lib/`, on `alias`/`import`/
+          `require Mix`, and on any Mix in `config/runtime.exs`.
+          Checked with a `MIX_ENV=prod` compile: no warnings.
+          From that change's code review (fixed in the same commit):
+          the guard test, first written line by line, missed one-line
+          functions and `Mix.Project`, hence the rebuild. The dev
+          delete now takes the scope and deletes only the vendor's own
+          conversation, works on the row as it is now (locked, in one
+          transaction with its messages), doesn't crash on a missing or
+          forged id, and clears the unread dot and header badge. The
+          inbox has a catch-all `handle_event`, so an unknown event
+          (on the deployed site, any event) no longer crashes it.
+          Found meanwhile: deleting a conversation that has an order
+          used to delete its messages and then crash
+          (`orders.conversation_id` has no cascade); now it's refused
+          with a message.
+          Agreed order for the rest (2026-11-27): C-2 only the crash
+          fix (a missing `medium` list counts as empty); reworking the
+          onboarding flow is its own later piece of work. C-3 only the
+          quick fix (a failed delivery is logged, not a crash); real
+          mail stays in step 5. Then the `String.to_integer` pages
+          above.
+          NEXT: C-2.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`
-   products out of the first release), sales page with reviews/stats (#12).
+   products out of the first release), sales page with reviews/stats (#12),
+   finishing the vendor onboarding flow (#46).
 4. **Admin support tools** — enough to quickly find, view, edit, restore,
    or soft-delete any user/artist/product/order/review (part of #1).
    Includes the restore-button no-op and the missing `/admin/reviews`.
@@ -516,6 +548,10 @@ which is mechanical and done once, up front.
    allow an admin's scope (until then: console, `docs/deploy.md` §6).
    To let admins do more, add `:admin` to that function's allowed roles
    in `orders.ex`, with a test.
+   *Added 2026-11-27:* an admin hard delete for a conversation together
+   with its orders (cascade: order items, reviews and their flags,
+   messages; through `HardDelete.delete_with_flags/2`). The dev-only ✕
+   in the inbox refuses a conversation that has an order, on purpose.
    *Added 2026-11-09 (image storage step 2a):* admins can't publish a
    product. The admin "new product" form publishes it straight away if
    it has a photo, but a product created without one stays `:draft`,
@@ -565,7 +601,13 @@ which is mechanical and done once, up front.
    and admin; fix what turns up. Then **invite testers**.
 7. **Before public launch** — full flag moderation pass (rest of #1),
    payments (#3, #4), anonymization (#9), thorough security audit incl. an
-   experienced human reviewer (#21).
+   experienced human reviewer (#21). Also remove the dev-only "hard
+   delete a conversation" tool completely, from dev and test too, once
+   testing no longer needs it (decided 2026-11-27): the ✕ button and
+   its handler in `conversation_live/index.ex`,
+   `Conversations.hard_delete_conversation_dev`, and their tests. It
+   isn't in the deployed build, but a tool that deletes data shouldn't
+   stay in the code longer than it's useful.
 
 Test audit (#19) runs alongside, not as one block: in each pass, walk
 through that area's tests (what they check, what's missing). A session
@@ -1390,6 +1432,33 @@ working on the code should keep in mind.
       hidden. However, we need to add a filter button or tool which
       allows seeing all (or particular) types of products including
       :archived.
+
+  46. **Finish and clean up the vendor onboarding flow** (added
+      2026-11-27, decided while planning audit C-2). Today a new
+      vendor goes through the three-step profile form
+      (`vendor_live/profile/form.ex`: Shop Info → Bio & Images →
+      Payment). Step 1 already creates the artist row
+      (`onboarding_step`), and only the last Save sets
+      `onboarding_complete`. Audit C-2 fixes only the crash when
+      someone stops after step 1 (a missing `medium` list counts as
+      empty); the flow itself still needs its own planned session,
+      probably with mockups, keeping older artists in mind (see the
+      design principles in "Order of work", step 1). To think about:
+      - What a vendor who stops halfway sees: the dashboard could
+        show a "Finish setting up your profile" panel with a link
+        back to the right step, instead of the normal page (the
+        audit's suggestion).
+      - What the "Payment" step should ask while payments aren't
+        live (cash / Interac at pick-up).
+      - Leftovers in the form: a debug line "Step: …" is shown on
+        the page (`<p>Step: {@step}</p>`), and a commented-out
+        submit button.
+      - Whether the steps are the right ones, in the right order,
+        and what the Back / Next buttons and the navigation do
+        mid-way (the form's "Back" link and the menu lead to
+        `/vendor`).
+      - Tests that walk through the whole flow, including stopping
+        and coming back.
 
 
 

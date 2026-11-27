@@ -601,22 +601,81 @@ defmodule ArtsyNeighbor.ConversationsTest do
   end
 
   # ---------------------------------------------------------------------------
-  # hard_delete_conversation_dev/1
+  # hard_delete_conversation_dev/2
   # ---------------------------------------------------------------------------
 
-  describe "hard_delete_conversation_dev/1" do
-    test "deletes the conversation and all its events" do
-      {buyer, artist} = setup_buyer_and_artist()
+  describe "hard_delete_conversation_dev/2" do
+    # A conversation with one message from the buyer; returns it.
+    defp conversation_with_message(buyer, artist) do
       {:ok, conv} = Conversations.find_or_create_conversation(buyer.id, artist.id)
       conv = Repo.preload(conv, :artist)
       {:ok, _event} = Conversations.create_message_event(conv, buyer.id, :buyer, "Bye")
+      conv
+    end
 
-      assert {:ok, _} = Conversations.hard_delete_conversation_dev(conv)
+    defp event_count(conv) do
+      Repo.aggregate(from(e in ConversationEvent, where: e.conversation_id == ^conv.id), :count)
+    end
+
+    test "the conversation's artist deletes it and all its events" do
+      {buyer, artist} = setup_buyer_and_artist()
+      conv = conversation_with_message(buyer, artist)
+
+      assert {:ok, _} =
+               Conversations.hard_delete_conversation_dev(artist_scope_fixture(artist), conv.id)
 
       assert is_nil(Repo.get(Conversation, conv.id))
+      assert event_count(conv) == 0
+    end
 
-      remaining_events = from(e in ConversationEvent, where: e.conversation_id == ^conv.id)
-      assert Repo.aggregate(remaining_events, :count) == 0
+    test "another artist gets :not_found and nothing is deleted" do
+      {buyer, artist} = setup_buyer_and_artist()
+      conv = conversation_with_message(buyer, artist)
+      other_scope = artist_scope_fixture(artist_fixture())
+
+      assert {:error, :not_found} =
+               Conversations.hard_delete_conversation_dev(other_scope, conv.id)
+
+      assert Repo.get(Conversation, conv.id)
+      assert event_count(conv) == 1
+    end
+
+    test "the buyer, or anyone without an artist profile, gets :not_found" do
+      {buyer, artist} = setup_buyer_and_artist()
+      conv = conversation_with_message(buyer, artist)
+
+      assert {:error, :not_found} =
+               Conversations.hard_delete_conversation_dev(user_scope_fixture(buyer), conv.id)
+
+      assert {:error, :not_found} = Conversations.hard_delete_conversation_dev(nil, conv.id)
+      assert Repo.get(Conversation, conv.id)
+    end
+
+    test "a conversation that is already gone, or a missing id, gives :not_found" do
+      {buyer, artist} = setup_buyer_and_artist()
+      conv = conversation_with_message(buyer, artist)
+      scope = artist_scope_fixture(artist)
+
+      assert {:ok, _} = Conversations.hard_delete_conversation_dev(scope, conv.id)
+      assert {:error, :not_found} = Conversations.hard_delete_conversation_dev(scope, conv.id)
+      assert {:error, :not_found} = Conversations.hard_delete_conversation_dev(scope, nil)
+    end
+
+    # Before, the messages were deleted first and then the database
+    # refused the conversation (orders.conversation_id has no cascade),
+    # with an exception: the messages were lost and the page crashed.
+    test "a conversation with an order is refused, and its messages are kept" do
+      {buyer, artist} = setup_buyer_and_artist()
+      conv = conversation_with_message(buyer, artist)
+
+      _order =
+        ArtsyNeighbor.OrdersFixtures.order_fixture(%{buyer_id: buyer.id, artist_id: artist.id})
+
+      assert {:error, :has_orders} =
+               Conversations.hard_delete_conversation_dev(artist_scope_fixture(artist), conv.id)
+
+      assert Repo.get(Conversation, conv.id)
+      assert event_count(conv) == 1
     end
   end
 end

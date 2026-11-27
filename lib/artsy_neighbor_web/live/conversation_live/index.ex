@@ -5,8 +5,20 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
   # below), so it doesn't need the shared fallbacks from ArtsyNeighborWeb.
   @handles_badge_messages true
 
+  # True in dev and test, false on the deployed site. Read once, while
+  # compiling: a release has no Mix, so `Mix.env()` must never run inside
+  # a function or a template, which run when the page is used.
+  # The template gets it as the assign `@show_dev_tools` (set in mount):
+  # inside a template `@name` means an assign, not this attribute. (A
+  # function returning @dev_tools would also work, but in a :prod build
+  # the type checker sees it is always false and warns that the button
+  # can never show.)
+  @dev_tools Mix.env() != :prod
+
   alias ArtsyNeighbor.Conversations
   alias ArtsyNeighbor.Images
+
+  require Logger
 
   def mount(_params, _session, socket) do
     user = socket.assigns.current_scope.user
@@ -39,6 +51,8 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
       |> assign(:has_unread_messages, not Enum.empty?(all_unread))
       # Populated in handle_params; initialised here to avoid assign errors on first render.
       |> assign(:system_conversations, [])
+      # The dev-only delete button (see @dev_tools above).
+      |> assign(:show_dev_tools, @dev_tools)
 
     {:ok, socket}
   end
@@ -105,18 +119,60 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
      |> assign(:has_unread_messages, not Enum.empty?(updated_set))}
   end
 
-  if Mix.env() != :prod do
-    def handle_event("hard_delete_conversation_dev", %{"id" => id}, socket) do
-      conversation = Conversations.get_conversation_all_status!(id)
-      Conversations.hard_delete_conversation_dev(conversation)
+  # The dev-only delete button's handler. In a :prod build it isn't
+  # compiled at all. To be removed before launch (NOTES.md, "Before
+  # public launch").
+  if @dev_tools do
+    # Here, not at the top: only the dev delete uses it, so in a :prod
+    # build it would be an unused alias (a warning).
+    alias ArtsyNeighborWeb.Params
 
-      {:noreply,
-       update(
-         socket,
-         :conversations_as_vendor,
-         &Enum.reject(&1, fn c -> c.id == conversation.id end)
-       )}
+    # Takes the conversation out of the vendor's list and out of the
+    # unread set, so its dot, and the header's badge if it was the last
+    # unread one, go too. (Before the handler: Elixir wants all
+    # handle_event clauses next to each other.)
+    defp remove_conversation_from_page(socket, conversation_id) do
+      conversations =
+        Enum.reject(socket.assigns.conversations_as_vendor, fn conversation ->
+          conversation.id == conversation_id
+        end)
+
+      convs_with_new = MapSet.delete(socket.assigns.convs_with_new, conversation_id)
+
+      socket
+      |> assign(:conversations_as_vendor, conversations)
+      |> assign(:convs_with_new, convs_with_new)
+      |> assign(:has_unread_messages, not Enum.empty?(convs_with_new))
     end
+
+    def handle_event("hard_delete_conversation_dev", %{"id" => id}, socket) do
+      # nil for a forged id; the context then answers :not_found.
+      conversation_id = Params.parse_id(id)
+      scope = socket.assigns.current_scope
+
+      case Conversations.hard_delete_conversation_dev(scope, conversation_id) do
+        {:ok, _conversation} ->
+          {:noreply, remove_conversation_from_page(socket, conversation_id)}
+
+        # Already gone (deleted in another tab), or never this vendor's
+        # (then it isn't on the page, and removing it changes nothing).
+        {:error, :not_found} ->
+          {:noreply, remove_conversation_from_page(socket, conversation_id)}
+
+        {:error, :has_orders} ->
+          {:noreply,
+           put_flash(socket, :error, "This conversation has an order, so it can't be deleted.")}
+      end
+    end
+  end
+
+  # Any other event, for example a forged one, is logged and ignored
+  # instead of crashing the page. On the deployed site this is the page's
+  # only handle_event: the dev delete above isn't compiled there.
+  def handle_event(event, _params, socket) do
+    Logger.warning("ConversationLive.Index: unexpected event #{inspect(event)}")
+
+    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
   end
 
   # Formats last_event_at for display in the inbox list:
@@ -263,15 +319,14 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
                   class="badge badge-error badge-xs"
                 ></span>
               </.link>
-              <%= if Mix.env() != :prod do %>
-                <button
-                  phx-click="hard_delete_conversation_dev"
-                  phx-value-id={conversation.id}
-                  class="btn btn-xs btn-ghost text-error"
-                >
-                  ✕
-                </button>
-              <% end %>
+              <button
+                :if={@show_dev_tools}
+                phx-click="hard_delete_conversation_dev"
+                phx-value-id={conversation.id}
+                class="btn btn-xs btn-ghost text-error"
+              >
+                ✕
+              </button>
             </li>
           </ul>
           <p :if={@conversations_as_vendor == []} class="text-base-content/50 text-sm py-3 px-2">

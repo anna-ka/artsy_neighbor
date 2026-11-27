@@ -534,14 +534,60 @@ defmodule ArtsyNeighbor.Conversations do
   def soft_delete_event(%ConversationEvent{}, _user_id), do: {:error, :not_a_message}
 
   if Mix.env() != :prod do
+    # Here, not at the top: only this dev-only function uses them, so in
+    # a :prod build they would be unused aliases (a warning).
+    alias ArtsyNeighbor.Accounts.Scope
+    alias ArtsyNeighbor.Artists.Artist
+    alias ArtsyNeighbor.Orders.Order
+
     @doc """
-    DEV/TEST ONLY: Hard-deletes a conversation and all its events. Never
+    DEV/TEST ONLY: Hard-deletes one of the vendor's own customer
+    conversations and all its messages (the inbox's ✕ button). Never
     compiled into a :prod build — see the Mix.env/0 guard around this
-    function's definition.
+    function's definition. To be removed completely before launch
+    (`NOTES.md`, "Before public launch").
+
+    The scope comes first, as in `Orders` and `Products`: only the
+    conversation's own artist may delete it. The row is looked up as it
+    is now and locked for the rest of the transaction, so an order
+    can't be added to it meanwhile.
+
+    Returns:
+      * `{:ok, conversation}`
+      * `{:error, :not_found}`: no such conversation (perhaps already
+        deleted in another tab), someone else's, a missing id, or a
+        scope without an artist profile
+      * `{:error, :has_orders}`: an order belongs to this conversation.
+        Deleting would fail in the database (`orders.conversation_id`
+        has no cascade), and orders, with their reviews, are not test
+        clutter to clear with one click.
     """
-    def hard_delete_conversation_dev(conversation) do
-      Repo.delete_all(from e in ConversationEvent, where: e.conversation_id == ^conversation.id)
-      Repo.delete(conversation)
+    def hard_delete_conversation_dev(%Scope{artist: %Artist{} = artist}, conversation_id)
+        when is_integer(conversation_id) do
+      Repo.transact(fn ->
+        conversation =
+          Conversation
+          |> where([c], c.id == ^conversation_id and c.artist_id == ^artist.id)
+          |> lock("FOR UPDATE")
+          |> Repo.one()
+
+        cond do
+          conversation == nil ->
+            {:error, :not_found}
+
+          Repo.exists?(from o in Order, where: o.conversation_id == ^conversation.id) ->
+            {:error, :has_orders}
+
+          true ->
+            Repo.delete_all(
+              from e in ConversationEvent, where: e.conversation_id == ^conversation.id
+            )
+
+            Repo.delete(conversation)
+        end
+      end)
     end
+
+    def hard_delete_conversation_dev(_scope, _conversation_id), do: {:error, :not_found}
   end
 end

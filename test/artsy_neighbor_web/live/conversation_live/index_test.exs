@@ -22,7 +22,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
 
   # Directly inserts a conversation row so tests can fine-tune timestamps without
   # triggering the PubSub broadcast from find_or_create_conversation.
-  defp insert_conversation(buyer_id, artist_id, attrs \\ %{}) do
+  defp insert_conversation(buyer_id, artist_id, attrs) do
     %Conversation{}
     |> Conversation.changeset(%{buyer_id: buyer_id, artist_id: artist_id})
     |> Ecto.Changeset.change(attrs)
@@ -101,6 +101,131 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
       assert html =~ "Selling"
       # The buyer's username (or email initial) should appear in the Selling section.
       assert html =~ (buyer.username || String.first(buyer.email))
+    end
+
+    # The button exists only outside :prod (see @dev_tools in the page);
+    # tests run in :test, so it must be there and work.
+    test "the dev-only delete button removes a customer conversation", %{conn: conn} do
+      {buyer, artist} = setup_buyer_and_artist()
+      conv = insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      vendor_user = Repo.get!(ArtsyNeighbor.Accounts.User, artist.user_id)
+
+      {:ok, lv, _html} =
+        conn
+        |> log_in_user(vendor_user)
+        |> live(~p"/messages")
+
+      delete_button =
+        ~s(button[phx-click="hard_delete_conversation_dev"][phx-value-id="#{conv.id}"])
+
+      assert has_element?(lv, delete_button)
+
+      lv |> element(delete_button) |> render_click()
+
+      refute has_element?(lv, delete_button)
+      assert Repo.get(Conversation, conv.id) == nil
+    end
+  end
+
+  describe "dev-only delete button: odd cases" do
+    # A vendor with one customer conversation, logged in on the inbox.
+    defp vendor_inbox(conn, conversation_attrs) do
+      {buyer, artist} = setup_buyer_and_artist()
+      conv = insert_conversation(buyer.id, artist.id, conversation_attrs)
+      vendor_user = Repo.get!(ArtsyNeighbor.Accounts.User, artist.user_id)
+
+      {:ok, lv, _html} =
+        conn
+        |> log_in_user(vendor_user)
+        |> live(~p"/messages")
+
+      %{lv: lv, conv: conv, artist: artist, buyer: buyer}
+    end
+
+    defp delete_button(conv) do
+      ~s(button[phx-click="hard_delete_conversation_dev"][phx-value-id="#{conv.id}"])
+    end
+
+    test "someone else's conversation id is refused and nothing is deleted", %{conn: conn} do
+      %{lv: lv} = vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      other_buyer = user_fixture()
+      other_conv = insert_conversation(other_buyer.id, artist_fixture().id, %{})
+
+      # Sent by hand, as a forged event would be: this id has no button here.
+      render_click(lv, "hard_delete_conversation_dev", %{"id" => to_string(other_conv.id)})
+
+      assert Repo.get(Conversation, other_conv.id)
+    end
+
+    test "a conversation already deleted elsewhere just leaves the list", %{conn: conn} do
+      %{lv: lv, conv: conv, artist: artist} =
+        vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      # Deleted in "another tab"; this page still shows its button.
+      {:ok, _} =
+        Conversations.hard_delete_conversation_dev(artist_scope_fixture(artist), conv.id)
+
+      lv |> element(delete_button(conv)) |> render_click()
+
+      refute has_element?(lv, delete_button(conv))
+    end
+
+    test "an id that isn't a number does nothing", %{conn: conn} do
+      %{lv: lv, conv: conv} = vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      render_click(lv, "hard_delete_conversation_dev", %{"id" => "abc"})
+
+      assert has_element?(lv, delete_button(conv))
+      assert Repo.get(Conversation, conv.id)
+    end
+
+    test "deleting the last unread conversation clears its dot and the header badge",
+         %{conn: conn} do
+      # last_event_at set and vendor_last_read_at nil: unread for the vendor.
+      %{lv: lv, conv: conv} = vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      assert has_element?(lv, ".badge-error")
+      assert has_element?(lv, ".header-dot-unread")
+
+      lv |> element(delete_button(conv)) |> render_click()
+
+      refute has_element?(lv, ".badge-error")
+      refute has_element?(lv, ".header-dot-unread")
+    end
+
+    test "a conversation with an order is kept, with a message", %{conn: conn} do
+      %{lv: lv, conv: conv, artist: artist, buyer: buyer} =
+        vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      # order_fixture finds the same buyer–artist conversation.
+      _order =
+        ArtsyNeighbor.OrdersFixtures.order_fixture(%{buyer_id: buyer.id, artist_id: artist.id})
+
+      html = lv |> element(delete_button(conv)) |> render_click()
+
+      assert html =~ "has an order"
+      assert has_element?(lv, delete_button(conv))
+      assert Repo.get(Conversation, conv.id)
+    end
+  end
+
+  describe "unexpected events" do
+    test "an unknown event shows a message instead of crashing the page", %{conn: conn} do
+      buyer = user_fixture()
+
+      {:ok, lv, _html} =
+        conn
+        |> log_in_user(buyer)
+        |> live(~p"/messages")
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert render_click(lv, "no_such_event", %{}) =~ "Something went wrong"
+        end)
+
+      assert log =~ ~s(unexpected event "no_such_event")
     end
   end
 
