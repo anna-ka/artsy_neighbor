@@ -13,9 +13,12 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.Reviews
+  alias ArtsyNeighborWeb.Params
+
+  require Logger
 
   def mount(%{"id" => id}, _session, socket) do
-    order = Orders.get_order!(id)
+    order = Orders.get_order!(Params.parse_id!(id))
     user = socket.assigns.current_scope.user
     days_left = Reviews.days_remaining_in_window(order)
 
@@ -87,36 +90,96 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
 
   # Star buttons use phx-value-product-id to identify which card they belong to,
   # so a single event handler can serve all cards on the page.
+  #
+  # The product id and the stars come from the browser, so they may be
+  # forged: an id that isn't one of this order's products, or stars that
+  # aren't 1 to 5, are ignored rather than crashing the page.
   def handle_event("set_stars", %{"product-id" => pid_str, "stars" => stars_str}, socket) do
-    product_id = String.to_integer(pid_str)
-    stars = String.to_integer(stars_str)
+    product_id = order_product_id(socket, pid_str)
+    stars = Params.parse_stars(stars_str)
 
-    reviews =
-      Map.update!(socket.assigns.reviews, product_id, fn r ->
-        %{r | stars: stars, error: nil}
-      end)
+    if product_id && stars do
+      reviews =
+        Map.update!(socket.assigns.reviews, product_id, fn r ->
+          %{r | stars: stars, error: nil}
+        end)
 
-    {:noreply, assign(socket, :reviews, reviews)}
+      {:noreply, assign(socket, :reviews, reviews)}
+    else
+      {:noreply, socket}
+    end
   end
 
   # Reveal the edit form for an already-submitted product card.
   def handle_event("edit_product", %{"product-id" => pid_str}, socket) do
-    product_id = String.to_integer(pid_str)
-    reviews = Map.update!(socket.assigns.reviews, product_id, &%{&1 | editing: true})
-    {:noreply, assign(socket, :reviews, reviews)}
+    case order_product_id(socket, pid_str) do
+      nil ->
+        {:noreply, socket}
+
+      product_id ->
+        reviews =
+          Map.update!(socket.assigns.reviews, product_id, fn r -> %{r | editing: true} end)
+
+        {:noreply, assign(socket, :reviews, reviews)}
+    end
   end
 
   # Each product form carries a hidden product_id field so this single handler
   # can route the body update to the right entry in @reviews.
   def handle_event("form_changed", %{"product_id" => pid_str} = params, socket) do
-    product_id = String.to_integer(pid_str)
-    body = Map.get(params, "body", "")
-    reviews = Map.update!(socket.assigns.reviews, product_id, &%{&1 | body: body})
-    {:noreply, assign(socket, :reviews, reviews)}
+    case order_product_id(socket, pid_str) do
+      nil ->
+        {:noreply, socket}
+
+      product_id ->
+        # Anything but text (only a hand-made event can send that) keeps
+        # the text as it was.
+        body =
+          Params.parse_text(params["body"]) || socket.assigns.reviews[product_id].body
+
+        reviews =
+          Map.update!(socket.assigns.reviews, product_id, fn r -> %{r | body: body} end)
+
+        {:noreply, assign(socket, :reviews, reviews)}
+    end
   end
 
   def handle_event("submit_product", %{"product_id" => pid_str} = params, socket) do
-    product_id = String.to_integer(pid_str)
+    case order_product_id(socket, pid_str) do
+      nil -> {:noreply, socket}
+      product_id -> submit_product(socket, product_id, params)
+    end
+  end
+
+  def handle_event("done", _params, socket) do
+    {:noreply, push_navigate(socket, to: ~p"/orders/#{socket.assigns.order.id}")}
+  end
+
+  # Any other event, or one of the above with its fields missing (only a
+  # hand-made event can be like that), is logged and ignored instead of
+  # crashing the page. Logs only the event's name, not its fields, which
+  # may hold review text.
+  def handle_event(event, _params, socket) do
+    Logger.warning("ReviewLive.OfProductsStep: unexpected event #{inspect(event)}")
+
+    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+  end
+
+  # The product id sent by the browser, as an integer, if it is one of
+  # this order's products (the keys of @reviews); nil otherwise.
+  defp order_product_id(socket, pid_str) do
+    product_id = Params.parse_id(pid_str)
+
+    if Map.has_key?(socket.assigns.reviews, product_id) do
+      product_id
+    else
+      nil
+    end
+  end
+
+  # Saves the review of one product (a new one, or changes to an existing
+  # one) and updates its card.
+  defp submit_product(socket, product_id, params) do
     order = socket.assigns.order
     user = socket.assigns.current_scope.user
     state = socket.assigns.reviews[product_id]
@@ -124,30 +187,18 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
     # The hidden <input name="stars"> in the form mirrors the assign, but the
     # assign is the source of truth. We fall back to the form param only in case
     # the assign was somehow lost (e.g. a reconnect between star-click and submit).
-    stars =
-      case Map.get(params, "stars", "") do
-        "" -> nil
-        s -> String.to_integer(s)
-      end
-
-    stars = state.stars || stars
+    # A missing or bad value there counts as no rating.
+    stars = state.stars || Params.parse_stars(Map.get(params, "stars"))
 
     if is_nil(stars) do
-      reviews =
-        Map.update!(
-          socket.assigns.reviews,
-          product_id,
-          &%{&1 | error: "Please choose a star rating."}
-        )
-
-      {:noreply, assign(socket, :reviews, reviews)}
+      {:noreply, put_card_error(socket, product_id, "Please choose a star rating.")}
     else
       attrs = %{
         order_id: order.id,
         reviewer_id: user.id,
         product_id: product_id,
         stars: stars,
-        body: String.trim(Map.get(params, "body", state.body))
+        body: String.trim(Params.parse_text(params["body"]) || state.body)
       }
 
       result =
@@ -167,28 +218,24 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
           {:noreply, assign(socket, :reviews, reviews)}
 
         {:error, :edit_window_expired} ->
-          reviews =
-            Map.update!(
-              socket.assigns.reviews,
-              product_id,
-              &%{&1 | error: "The 30-day edit window has closed."}
-            )
-
-          {:noreply, assign(socket, :reviews, reviews)}
+          {:noreply, put_card_error(socket, product_id, "The 30-day edit window has closed.")}
 
         {:error, changeset} ->
           msg =
             Ecto.Changeset.traverse_errors(changeset, fn {m, _opts} -> m end)
             |> Enum.map_join(", ", fn {f, msgs} -> "#{f} #{Enum.join(msgs, ", ")}" end)
 
-          reviews = Map.update!(socket.assigns.reviews, product_id, &%{&1 | error: msg})
-          {:noreply, assign(socket, :reviews, reviews)}
+          {:noreply, put_card_error(socket, product_id, msg)}
       end
     end
   end
 
-  def handle_event("done", _params, socket) do
-    {:noreply, push_navigate(socket, to: ~p"/orders/#{socket.assigns.order.id}")}
+  # Shows `message` on one product's card.
+  defp put_card_error(socket, product_id, message) do
+    reviews =
+      Map.update!(socket.assigns.reviews, product_id, fn r -> %{r | error: message} end)
+
+    assign(socket, :reviews, reviews)
   end
 
   defp star_label(n) do

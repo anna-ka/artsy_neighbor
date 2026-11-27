@@ -5,10 +5,13 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
 
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Reviews
+  alias ArtsyNeighborWeb.Params
   import ArtsyNeighborWeb.OrderFormatters
 
+  require Logger
+
   def mount(%{"id" => id}, _session, socket) do
-    order = Orders.get_order!(id)
+    order = Orders.get_order!(Params.parse_id!(id))
     user = socket.assigns.current_scope.user
 
     if order.buyer_id != user.id do
@@ -49,6 +52,12 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
     |> assign(:page_title, "Order from #{order.artist_name}")
   end
 
+  # With no vendor review to delete (only a hand-made event, or a second
+  # click right after a delete, can get here then) it says it couldn't.
+  def handle_event("delete_vendor_review", _params, %{assigns: %{vendor_review: nil}} = socket) do
+    {:noreply, put_flash(socket, :error, "Could not delete the review. Please try again.")}
+  end
+
   def handle_event("delete_vendor_review", _params, socket) do
     case Reviews.soft_delete_vendor_review(socket.assigns.vendor_review) do
       {:ok, _} ->
@@ -63,8 +72,11 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
     end
   end
 
+  # The product id comes from the browser and may be forged: one that
+  # isn't reviewed in this order (or isn't a number) finds no review and
+  # gets the "Could not delete" message below.
   def handle_event("delete_product_review", %{"product-id" => pid_str}, socket) do
-    product_id = String.to_integer(pid_str)
+    product_id = Params.parse_id(pid_str)
     review = socket.assigns.product_reviews_by_product[product_id]
 
     case review && Reviews.soft_delete_product_review(review) do
@@ -79,6 +91,15 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
       _ ->
         {:noreply, put_flash(socket, :error, "Could not delete the review. Please try again.")}
     end
+  end
+
+  # Any other event, or one of the above with its fields missing (only a
+  # hand-made event can be like that), is logged and ignored instead of
+  # crashing the page.
+  def handle_event(event, _params, socket) do
+    Logger.warning("OrderLive.Detail: unexpected event #{inspect(event)}")
+
+    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
   end
 
   def render(assigns) do

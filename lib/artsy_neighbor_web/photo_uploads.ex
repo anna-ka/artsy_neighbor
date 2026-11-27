@@ -896,10 +896,28 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
   (handle_photo_checked/3 gets told), and only then are its files
   deleted: a task stopped in the middle of writing a file finishes that
   file first.
+
+  A ref that isn't one of the box's photos (a hand-made event, or a
+  second click on a photo already gone) is ignored: Phoenix's
+  `cancel_upload/3` would raise on it.
   """
   def cancel_photo(%{assigns: %{saving_photos: true}} = socket, _name, _ref), do: socket
 
   def cancel_photo(socket, name, ref) do
+    if upload_ref?(socket, name, ref) do
+      remove_photo(socket, name, ref)
+    else
+      socket
+    end
+  end
+
+  # True when `ref` is one of the photos in the upload box `name`.
+  defp upload_ref?(socket, name, ref) do
+    entries = socket.assigns.uploads[name].entries
+    Enum.any?(entries, fn entry -> entry.ref == ref end)
+  end
+
+  defp remove_photo(socket, name, ref) do
     socket =
       case socket.assigns.photo_prep[ref] do
         %{status: :checking} ->

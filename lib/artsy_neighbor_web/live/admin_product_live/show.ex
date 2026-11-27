@@ -3,7 +3,10 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Show do
 
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Images
+  alias ArtsyNeighborWeb.Params
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1]
+
+  require Logger
 
   @impl true
   def mount(_params, _session, socket) do
@@ -12,7 +15,12 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Show do
 
   @impl true
   def handle_params(%{"id" => id}, _uri, socket) do
-    case Products.get_product_with_associations_all_status(id) do
+    # A bad id in the address (not a number, or too big for the
+    # database) counts as "not found" too.
+    product_id = Params.parse_id(id)
+    product = product_id && Products.get_product_with_associations_all_status(product_id)
+
+    case product do
       nil ->
         {:noreply,
          socket
@@ -34,20 +42,43 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Show do
   end
 
   @impl true
+  # The photo arrows and thumbnails. The index wraps around, so "next"
+  # on the last photo shows the first one. With no photos (the buttons
+  # aren't shown then, but an event can be forged) it stays at 0.
   def handle_event("prev_image", _, socket) do
-    count = length(socket.assigns.images)
-    new_index = rem(socket.assigns.current_image_index - 1 + count, count)
-    {:noreply, assign(socket, :current_image_index, new_index)}
+    {:noreply, show_image(socket, socket.assigns.current_image_index - 1)}
   end
 
   def handle_event("next_image", _, socket) do
-    count = length(socket.assigns.images)
-    new_index = rem(socket.assigns.current_image_index + 1, count)
-    {:noreply, assign(socket, :current_image_index, new_index)}
+    {:noreply, show_image(socket, socket.assigns.current_image_index + 1)}
   end
 
+  # The index comes from the browser and may be forged; anything that
+  # isn't a whole number shows the first photo.
   def handle_event("select_image", %{"index" => index}, socket) do
-    {:noreply, assign(socket, :current_image_index, String.to_integer(index))}
+    case Params.parse_integer(index) do
+      nil -> {:noreply, show_image(socket, 0)}
+      number -> {:noreply, show_image(socket, number)}
+    end
+  end
+
+  # Any other event, or one of the above with its fields missing (only a
+  # hand-made event can be like that), is logged and ignored instead of
+  # crashing the page.
+  def handle_event(event, _params, socket) do
+    Logger.warning("AdminProductLive.Show: unexpected event #{inspect(event)}")
+
+    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+  end
+
+  defp show_image(socket, index) do
+    photo_count = length(socket.assigns.images)
+
+    if photo_count > 0 do
+      assign(socket, :current_image_index, Integer.mod(index, photo_count))
+    else
+      assign(socket, :current_image_index, 0)
+    end
   end
 
   @impl true

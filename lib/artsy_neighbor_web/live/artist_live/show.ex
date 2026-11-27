@@ -30,6 +30,7 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Conversations
   alias ArtsyNeighbor.Reviews
+  alias ArtsyNeighborWeb.Params
 
   import ArtsyNeighborWeb.CustomComponents,
     only: [
@@ -303,9 +304,11 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
   def handle_event("show_photo", %{"index" => index}, socket) do
     photo_count = length(socket.assigns.artist_images)
 
+    # The index comes from the browser and may be forged (not a number,
+    # or a number sent as a number): that shows the first photo.
     photo_index =
-      case Integer.parse(index) do
-        {number, ""} when photo_count > 0 -> Integer.mod(number, photo_count)
+      case Params.parse_integer(index) do
+        number when is_integer(number) and photo_count > 0 -> Integer.mod(number, photo_count)
         _ -> 0
       end
 

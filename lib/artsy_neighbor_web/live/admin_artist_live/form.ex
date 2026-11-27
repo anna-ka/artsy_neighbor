@@ -5,9 +5,12 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Artists.Artist
   alias ArtsyNeighbor.Accounts
+  alias ArtsyNeighborWeb.Params
   alias ArtsyNeighborWeb.PhotoUploads
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1, back: 1]
+
+  require Logger
 
   @impl true
   def mount(params, _session, socket) do
@@ -24,7 +27,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   def handle_params(_params, _uri, socket), do: {:noreply, socket}
 
   defp apply_action(socket, :edit, %{"id" => id}) do
-    artist = Artists.get_artist!(id)
+    artist = Artists.get_artist!(Params.parse_id!(id))
 
     # Convert medium array to comma-separated string for display in form
     artist_with_string_medium =
@@ -63,8 +66,10 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   end
 
   @impl true
+  # The photo buttons send the photo's id; a forged one (not a number,
+  # or not one of this profile's photos) finds no photo and is ignored.
   def handle_event("move_image_up", %{"imageid" => id}, socket) do
-    id = String.to_integer(id)
+    id = Params.parse_id(id)
     images = socket.assigns.existing_profile_images
     index = Enum.find_index(images, fn img -> img.id == id end)
 
@@ -78,7 +83,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
 
   @impl true
   def handle_event("move_image_down", %{"imageid" => id}, socket) do
-    id = String.to_integer(id)
+    id = Params.parse_id(id)
     images = socket.assigns.existing_profile_images
     index = Enum.find_index(images, fn img -> img.id == id end)
 
@@ -92,7 +97,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
 
   @impl true
   def handle_event("delete_image", %{"imageid" => id}, socket) do
-    id = String.to_integer(id)
+    id = Params.parse_id(id)
     images = socket.assigns.existing_profile_images
     image = Enum.find(images, fn img -> img.id == id end)
 
@@ -128,13 +133,16 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
     {:noreply, socket}
   end
 
-  def handle_event("save", %{"artist" => artist_params}, socket) do
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("save", %{"artist" => artist_params}, socket) when is_map(artist_params) do
     artist_params = parse_medium_field(artist_params)
     save_artist(socket, socket.assigns.live_action, artist_params)
   end
 
   @impl true
-  def handle_event("validate", %{"artist" => artist_params}, socket) do
+  def handle_event("validate", %{"artist" => artist_params}, socket)
+      when is_map(artist_params) do
     # Store the original medium string before parsing
     original_medium_string = artist_params["medium"]
 
@@ -151,6 +159,16 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
       end
 
     {:noreply, assign(socket, :form, to_form(changeset, action: :validate))}
+  end
+
+  # Any other event, or one of the above with its fields missing (only a
+  # hand-made event can be like that), is logged and ignored instead of
+  # crashing the page. (The photo picker's own events never get here:
+  # PhotoUploads takes them first.) Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    Logger.warning("AdminArtistLive.Form: unexpected event #{inspect(event)}")
+
+    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
   end
 
   defp reload_existing_images(socket) do

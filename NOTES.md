@@ -502,6 +502,7 @@ which is mechanical and done once, up front.
           page (`order_live/detail.ex`), and the admin artist form and
           product page (`admin_artist_live/form.ex`,
           `admin_product_live/show.ex`). Check them with C-1 to C-3.
+          (*Done* 2026-11-27, after C-3; see below.)
           C-1 (the inbox crashed on the deployed site for any vendor
           with a customer conversation): *DONE* 2026-11-27. The
           template asked `Mix.env()` while drawing the page, and a
@@ -567,7 +568,43 @@ which is mechanical and done once, up front.
           output, and, from the code review, the log-in page's
           notice about the dev mailbox, which showed on the deployed
           site with a dead link (now only with `:dev_routes`).
-          NEXT: the `String.to_integer` pages listed above.
+          The `String.to_integer` pages listed above: *DONE*
+          2026-11-27. Ids go through `Params.parse_id/1`, star ratings
+          through the new `Params.parse_stars/1` (1 to 5, else nil);
+          a forged one is ignored, or gets the page's usual "Could
+          not…" message. The review page of the works also ignores a
+          real product id that isn't one of the order's (it used to
+          crash on it). The admin product page's photo arrows no
+          longer divide by zero on a product with no photos, and a
+          forged photo index wraps around. Each of the six pages has a
+          catch-all `handle_event` (logs the event's name, shows
+          "Something went wrong. Please reload the page."), as the
+          conversation pages have. Tests:
+          `test/artsy_neighbor_web/live/forged_events_test.exs`,
+          `test/artsy_neighbor_web/params_test.exs`.
+          From its code review (fixed in the same commit): a number
+          sent as a number, not text, crashed the photo index on the
+          admin product page and, the same way, the public product and
+          artist pages (new `Params.parse_integer/1`); review text that
+          wasn't text crashed the three review pages (new
+          `Params.parse_text/1`; the text stays as it was); deleting a
+          vendor review that isn't there crashed the order page; the
+          admin artist form crashed on an unknown upload ref (fixed in
+          `PhotoUploads.cancel_photo/3`, so for every photo form) and
+          on fields that weren't a map. And an id in these six pages'
+          addresses too big for the database gave a 500 error page:
+          now the 404 page (new `Params.parse_id!/1`), or on the admin
+          product page "Product not found".
+          Not done here: `Products`' `with_category`/`with_collection`,
+          which parse `?category_id=` / `?collection_id=` with
+          `String.to_integer`: that is C-5. Also left: other forms
+          still crash on a hand-made `validate`/`save` whose fields
+          aren't a map (`"product" => "x"`): the vendor product and
+          profile forms, the admin product and category forms,
+          registration. Fix with C-5: an `is_map` guard on each, plus
+          a catch-all `handle_event`.
+          NEXT: audit step 5, C-4 to C-6 (crashes from ordinary input:
+          long text, odd query strings, stale order data).
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`

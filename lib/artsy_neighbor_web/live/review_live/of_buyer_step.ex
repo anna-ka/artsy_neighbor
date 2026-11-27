@@ -9,9 +9,12 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
 
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Reviews
+  alias ArtsyNeighborWeb.Params
+
+  require Logger
 
   def mount(%{"id" => id}, _session, socket) do
-    order = Orders.get_order!(id)
+    order = Orders.get_order!(Params.parse_id!(id))
     artist = socket.assigns.current_scope.artist
     days_left = Reviews.days_remaining_in_window(order)
     existing = Reviews.get_buyer_review_for_order(order.id)
@@ -66,12 +69,20 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
 
   # Stars are tracked in assigns rather than form params so clicking a star
   # gives instant visual feedback without waiting for a form change cycle.
+  # The stars come from the browser and may be forged: anything but 1 to
+  # 5 is ignored rather than crashing the page.
   def handle_event("set_stars", %{"stars" => stars}, socket) do
-    {:noreply, socket |> assign(:stars, String.to_integer(stars)) |> assign(:error, nil)}
+    case Params.parse_stars(stars) do
+      nil -> {:noreply, socket}
+      parsed -> {:noreply, socket |> assign(:stars, parsed) |> assign(:error, nil)}
+    end
   end
 
   def handle_event("form_changed", params, socket) do
-    {:noreply, assign(socket, :body, Map.get(params, "body", ""))}
+    # Anything but text (only a hand-made event can send that) keeps the
+    # text as it was.
+    body = Params.parse_text(params["body"]) || socket.assigns.body
+    {:noreply, assign(socket, :body, body)}
   end
 
   def handle_event("submit", _params, socket) do
@@ -113,6 +124,16 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
           {:noreply, assign(socket, :error, msg)}
       end
     end
+  end
+
+  # Any other event, or one of the above with its fields missing (only a
+  # hand-made event can be like that), is logged and ignored instead of
+  # crashing the page. Logs only the event's name, not its fields, which
+  # may hold review text.
+  def handle_event(event, _params, socket) do
+    Logger.warning("ReviewLive.OfBuyerStep: unexpected event #{inspect(event)}")
+
+    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
   end
 
   defp star_label(n) do
