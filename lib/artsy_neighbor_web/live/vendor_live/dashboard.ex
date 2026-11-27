@@ -5,7 +5,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Reviews
-  import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1]
+  import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1, mediums: 1]
   import ArtsyNeighborWeb.OrderFormatters
   import ArtsyNeighborWeb.Params, only: [parse_id: 1]
 
@@ -229,7 +229,9 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
               <% end %>
             </div>
             <p class="text-sm text-base-content/70">{@artist.area_code}</p>
-            <p class="text-sm text-base-content/70">{Enum.join(@artist.medium, " · ")}</p>
+            <p :if={mediums(@artist) != []} class="text-sm text-base-content/70">
+              {Enum.join(mediums(@artist), " · ")}
+            </p>
             <p class="line-clamp-3">{@artist.bio}</p>
             <div class="card-actions mt-2">
               <.link

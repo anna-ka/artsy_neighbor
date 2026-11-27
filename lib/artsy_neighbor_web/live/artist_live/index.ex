@@ -4,6 +4,8 @@ defmodule ArtsyNeighborWeb.ArtistLive.Index do
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Images
 
+  import ArtsyNeighborWeb.CustomComponents, only: [mediums: 1]
+
   def mount(_params, _session, socket) do
     {:ok, socket}
   end
@@ -154,14 +156,14 @@ defmodule ArtsyNeighborWeb.ArtistLive.Index do
 
           <%!-- DaisyUI badges for medium tags --%>
           <div class="card-actions justify-start flex-wrap mt-2">
-            <%= for medium <- Enum.take(@artist.medium, 3) do %>
+            <%= for medium <- Enum.take(mediums(@artist), 3) do %>
               <div class="badge badge-primary badge-sm">
                 {medium}
               </div>
             <% end %>
-            <%= if length(@artist.medium) > 3 do %>
+            <%= if length(mediums(@artist)) > 3 do %>
               <div class="badge badge-ghost badge-sm">
-                +{length(@artist.medium) - 3} more
+                +{length(mediums(@artist)) - 3} more
               </div>
             <% end %>
           </div>

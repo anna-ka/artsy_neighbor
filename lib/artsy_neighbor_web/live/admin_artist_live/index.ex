@@ -6,7 +6,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Index do
   alias ArtsyNeighbor.HardDelete
 
   import ArtsyNeighborWeb.CustomComponents,
-    only: [button_artsy: 1, form_table: 1, back: 1, status_actions: 1]
+    only: [button_artsy: 1, form_table: 1, back: 1, status_actions: 1, mediums: 1]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -218,14 +218,14 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Index do
             <%!-- Medium --%>
             <:col :let={{_dom_id, artist}} label="Medium" col_class="w-40">
               <div class="flex flex-wrap gap-1">
-                <%= for medium <- Enum.take(artist.medium, 2) do %>
+                <%= for medium <- Enum.take(mediums(artist), 2) do %>
                   <span class="badge badge-primary badge-sm">
                     {medium}
                   </span>
                 <% end %>
-                <%= if length(artist.medium) > 2 do %>
+                <%= if length(mediums(artist)) > 2 do %>
                   <span class="badge badge-ghost badge-sm">
-                    +{length(artist.medium) - 2}
+                    +{length(mediums(artist)) - 2}
                   </span>
                 <% end %>
               </div>

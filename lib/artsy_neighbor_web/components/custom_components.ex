@@ -247,6 +247,20 @@ defmodule ArtsyNeighborWeb.CustomComponents do
   end
 
   @doc """
+  The artist's mediums, always as a list. `medium` is nil on a profile
+  saved only up to step 1 of the profile form (mediums are asked on
+  step 2), so pages that show mediums use this instead of
+  `artist.medium` (audit C-2: three pages crashed on nil).
+
+  ## Examples
+
+      <.chip :for={medium <- mediums(@artist)}>{medium}</.chip>
+      <p :if={mediums(@artist) != []}>{Enum.join(mediums(@artist), " · ")}</p>
+  """
+  def mediums(%{medium: nil}), do: []
+  def mediums(%{medium: mediums}), do: mediums
+
+  @doc """
   The artist's pickup and delivery options, each with the artist's own
   note under it, for the Shop tab of the artist page and the product
   page. Renders nothing when the artist has no options.

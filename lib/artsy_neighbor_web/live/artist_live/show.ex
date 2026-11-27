@@ -49,7 +49,8 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
       quiet_link: 1,
       page_numbers: 1,
       area_label: 1,
-      paragraphs: 1
+      paragraphs: 1,
+      mediums: 1
     ]
 
   # Query params that every tab link keeps.
@@ -367,8 +368,8 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
           </.placeholder>
           <div class="artist-area">{area_label(@artist.area_code)}</div>
 
-          <div :if={@artist.medium not in [nil, []]} class="artist-mediums chip-row">
-            <.chip :for={medium <- @artist.medium}>{medium}</.chip>
+          <div :if={mediums(@artist) != []} class="artist-mediums chip-row">
+            <.chip :for={medium <- mediums(@artist)}>{medium}</.chip>
           </div>
 
           <%!-- Bio: the first few lines (3 on Works, 2 in the compact

@@ -533,7 +533,19 @@ which is mechanical and done once, up front.
           quick fix (a failed delivery is logged, not a crash); real
           mail stays in step 5. Then the `String.to_integer` pages
           above.
-          NEXT: C-2.
+          C-2 (the vendor dashboard, the admin artist list and the
+          public artist list crashed on a profile saved only up to
+          step 1, whose `medium` is nil): *DONE* 2026-11-27. Every
+          page that shows mediums (those three and the public artist
+          page) now uses `CustomComponents.mediums/1`, which always
+          gives a list (`bio` was already handled everywhere). Tests
+          make the profile through the real step 1 of the form. The
+          other pages a half-registered vendor can reach (orders, new
+          work, new collection, profile, preview, messages) were
+          checked and open fine. From its code review: the admin form
+          can't save a half-registered profile; left for #46 (decided
+          2026-11-27).
+          NEXT: C-3.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`
@@ -552,6 +564,9 @@ which is mechanical and done once, up front.
    with its orders (cascade: order items, reviews and their flags,
    messages; through `HardDelete.delete_with_flags/2`). The dev-only ✕
    in the inbox refuses a conversation that has an order, on purpose.
+   *Added 2026-11-27:* the admin artist form can't save a profile that
+   is only half set up; to be fixed with the onboarding rework (#46,
+   which has the details).
    *Added 2026-11-09 (image storage step 2a):* admins can't publish a
    product. The admin "new product" form publishes it straight away if
    it has a photo, but a product created without one stays `:draft`,
@@ -1459,6 +1474,30 @@ working on the code should keep in mind.
         `/vendor`).
       - Tests that walk through the whole flow, including stopping
         and coming back.
+      - Right after step 1 a vendor can already add works and
+        collections (`/vendor/products/new`, `/vendor/collections/new`
+        open; checked 2026-11-27). Decide whether that's fine or
+        should wait until the profile is complete.
+      - Whether `bio` and `medium` should stay nullable (see Tech
+        debt, "Nullable bio/medium"): with C-2 every page copes with
+        a missing `medium` (through `CustomComponents.mediums/1`),
+        but a new page could forget.
+      - An admin can't save an unfinished profile (found in C-2's
+        code review, 2026-11-27; decided to fix it here, since it
+        depends on what "complete" means). The admin form's
+        `Artist.admin_changeset/2` is built on
+        `activation_changeset/2`, which requires a bio (75+
+        characters) and mediums. So for a profile saved only up to
+        step 1, the admin can't change anything, not even the status
+        or a phone number (the status change comes after the field
+        save). "Mark removed" in the admin list still works, so an
+        abandoned sign-up can be hidden. Likely fix: the admin
+        changeset uses step-1 checks while `onboarding_complete` is
+        false (bio and mediums optional, but checked if given), and
+        the rule "a public profile is complete" moves into
+        `Artists.activate_artist/1`, which today only checks for a
+        photo. That would also stop a vendor who finished step 2
+        from going public on the dashboard before step 3.
 
 
 
