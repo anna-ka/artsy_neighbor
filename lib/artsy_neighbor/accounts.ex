@@ -305,23 +305,45 @@ defmodule ArtsyNeighbor.Accounts do
       iex> deliver_user_update_email_instructions(user, current_email, &url(~p"/users/settings/confirm-email/#{&1}"))
       {:ok, %{to: ..., body: ...}}
 
+  Returns `{:error, reason}` when the email couldn't be sent (see
+  `ArtsyNeighbor.Mailer.send_email/3`); its token is then deleted again.
+
   """
   def deliver_user_update_email_instructions(%User{} = user, current_email, update_email_url_fun)
       when is_function(update_email_url_fun, 1) do
     {encoded_token, user_token} = UserToken.build_email_token(user, "change:#{current_email}")
 
-    Repo.insert!(user_token)
-    UserNotifier.deliver_update_email_instructions(user, update_email_url_fun.(encoded_token))
+    stored_token = Repo.insert!(user_token)
+
+    sent =
+      UserNotifier.deliver_update_email_instructions(user, update_email_url_fun.(encoded_token))
+
+    delete_token_if_not_sent(sent, stored_token)
   end
 
   @doc """
   Delivers the magic link login instructions to the given user.
+
+  Returns `{:ok, email}`, or `{:error, reason}` when the email couldn't
+  be sent (see `ArtsyNeighbor.Mailer.send_email/3`); its token is then
+  deleted again.
   """
   def deliver_login_instructions(%User{} = user, magic_link_url_fun)
       when is_function(magic_link_url_fun, 1) do
     {encoded_token, user_token} = UserToken.build_email_token(user, "login")
-    Repo.insert!(user_token)
-    UserNotifier.deliver_login_instructions(user, magic_link_url_fun.(encoded_token))
+    stored_token = Repo.insert!(user_token)
+    sent = UserNotifier.deliver_login_instructions(user, magic_link_url_fun.(encoded_token))
+    delete_token_if_not_sent(sent, stored_token)
+  end
+
+  # A link that was never sent can't be used by anyone, so the token
+  # stored for it is deleted rather than left behind until it expires.
+  # Returns the send result unchanged.
+  defp delete_token_if_not_sent({:ok, _email} = sent, _stored_token), do: sent
+
+  defp delete_token_if_not_sent({:error, _reason} = sent, stored_token) do
+    Repo.delete(stored_token)
+    sent
   end
 
   @doc """

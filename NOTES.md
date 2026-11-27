@@ -545,7 +545,29 @@ which is mechanical and done once, up front.
           checked and open fine. From its code review: the admin form
           can't save a half-registered profile; left for #46 (decided
           2026-11-27).
-          NEXT: C-3.
+          C-3 (every page that sends mail crashed on the deployed
+          site): *DONE* 2026-11-27, the quick fix. Every email now goes
+          through `Mailer.send_email/3`, which catches a failed,
+          raising, throwing or exiting send, logs an error and returns
+          `{:error, reason}`. The log line has a fixed name for the
+          kind of email, the user's or order's id, and the kind of
+          failure only: never the email's text (it holds log-in
+          links), its subject (some name an artist) or the mail
+          service's reply (it may repeat the address). A link that
+          wasn't sent has its token deleted again. Registration
+          says the account was created but the email couldn't be sent;
+          "Log in with email" shows the same message either way (so it
+          no longer reveals which addresses have accounts); the
+          settings page says the confirmation email couldn't be sent;
+          completing a pickup just carries on. Nothing is hidden on the
+          deployed site (developer's choice): real mail comes in
+          step 5. Tests: `test/artsy_neighbor_web/mail_failure_test.exs`
+          swaps in a mailer that fails. Also fixed: the red
+          FunctionClauseError from the settings page in the test
+          output, and, from the code review, the log-in page's
+          notice about the dev mailbox, which showed on the deployed
+          site with a dead link (now only with `:dev_routes`).
+          NEXT: the `String.to_integer` pages listed above.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`
@@ -612,6 +634,42 @@ which is mechanical and done once, up front.
    and admins can upload, so this is per account, not per IP. Check
    whether other actions need the same (sending messages, flag
    reports, log-in attempts).
+   *Added 2026-11-27 (developer's request, important):* **set up
+   logging properly, for an admin who isn't a server specialist.** The
+   developer will run the site alone for a while. Today the app logs
+   with Elixir's `Logger` to standard output only: on Fly that's
+   `fly logs`, which shows only a recent stretch, can't really be
+   searched, and nobody is told when an error happens. Needed, before
+   testers:
+   - **Easy to find:** one bookmarked web page for the logs, plus a
+     short "how to look at the logs" section in `docs/deploy.md`.
+   - **Kept long enough** to look back at a problem a tester reports
+     days later (at least 30 days; decide the number, also for
+     privacy: how long we keep anything about users).
+   - **Searchable** by level and by ids (user, artist, order,
+     product), so "what happened to order 123" is one search. That
+     means attaching ids as `Logger` metadata (e.g.
+     `Logger.metadata(order_id: ...)`), not only writing them into
+     the message text.
+   - **Aggregated:** e.g. errors per day, the most frequent errors,
+     failed emails, failed photo uploads, at a glance.
+   - **Alerts:** an email (or phone notification) when a new kind of
+     error appears or errors pile up, so problems don't wait until
+     someone looks.
+   - **Informative:** go through what the app logs. Important events
+     (registrations, orders and their status changes, failed mail,
+     photo problems, refused actions such as `:unauthorized`) should
+     each leave one clear line; noise should go.
+   - **Never in logs:** passwords, log-in links and tokens, full email
+     texts. Avoid email addresses and other personal details; ids are
+     enough. Check where the logging service stores the data (country)
+     and say so in the privacy policy.
+   Options to weigh, with cost: Fly's own log search (the Grafana page
+   in the Fly dashboard; check how long it keeps lines), shipping the
+   logs to a hosted log service, and a separate error tracker made for
+   Elixir that groups crashes and sends alerts. Ideally one simple
+   setup, not three tools. Fits with real outgoing mail (above),
+   since the alerts need mail too.
 6. **Developer's own rehearsal** on the deployed site, as vendor, buyer,
    and admin; fix what turns up. Then **invite testers**.
 7. **Before public launch** — full flag moderation pass (rest of #1),
@@ -630,19 +688,17 @@ on how the test suite is organized is a good first step.
 
 ## Known bugs
 
-- **Sending a message to artist seems to crash LiveView at messages route for the recipient on the deployed site.
-
-- **Registration crashes on the preview (prod)** (found 2026-11-04).
-  The user is saved, then sending the confirmation email crashes the
-  LiveView: prod still uses `Swoosh.Adapters.Local`, whose storage
-  process doesn't run in a release (`no process ...
-  Swoosh.Adapters.Local.Storage.Memory`). The form comes back blank,
-  so it looks as if nothing happened, and a second try says the email
-  is already taken. The account stays unconfirmed. Fixed properly by
-  real email (step 5); before any tester registers, at least make a
-  mail failure not crash the page. Workaround used: confirm the user
-  and set a password from the remote console (`docs/deploy.md`
-  section 5).
+- **No email goes out from the deployed site** (found 2026-11-04 as
+  "registration crashes on the preview"; the crash is fixed, audit
+  C-3, 2026-11-27). Prod still uses `Swoosh.Adapters.Local`, whose
+  storage process doesn't run in a release, so every send fails. The
+  pages now say so instead of crashing (see C-3 under step 2), but a
+  new account still can't be confirmed (registration asks for no
+  password, so it can't be used at all) and "Log in with email" does
+  nothing. Kept visible on purpose (developer, 2026-11-27): fixed by
+  real email (step 5), wanted sooner rather than later. Workaround:
+  confirm the user and set a password from the remote console
+  (`docs/deploy.md` section 5).
 - **Password login gives no visible clue when the username is typed
   instead of the email** (found 2026-11-04 on the preview). Several
   failed tries, no message seen. To check: whether the browser's own
@@ -693,19 +749,6 @@ working on the code should keep in mind.
   while only we use the site; needed before testers.
 
 ## Deferred follow-ups (small, scoped)
-
-- **Two pieces of noise in the `mix test` output** (noticed
-  2026-11-04; both already there before the ecto/phoenix_html update,
-  all tests still pass):
-  - A red `GenServer terminating ... FunctionClauseError` from
-    `UserLive.Settings`. In tests, Swoosh's test adapter sends each
-    email as an `{:email, ...}` message to the sending process, here
-    the settings LiveView, which has no `handle_info/2` clause for it.
-    Test-only (prod uses a real mailer). Fix: a catch-all
-    `handle_info/2` clause that ignores unexpected messages.
-  - An "unused default value" warning for `insert_conversation/3` in
-    `test/artsy_neighbor_web/live/conversation_live/index_test.exs`:
-    drop the `\\ %{}`.
 
 - **"Show password" option on every password field** (added 2026-11-02,
   after the developer typed a long password on the live site unsure of

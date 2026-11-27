@@ -326,6 +326,8 @@ defmodule ArtsyNeighbor.Orders do
         {:ok, %{order: completed_order}} ->
           # Review messages and emails are sent outside the transaction.
           # A failure here should not roll back a successfully completed order.
+          # The emails never crash (a failed one is logged by
+          # Mailer.send_email/3), so the buyer still sees the completed order.
           send_review_request_messages(
             buyer_user_id,
             vendor_user_id,
@@ -334,12 +336,14 @@ defmodule ArtsyNeighbor.Orders do
           )
 
           ReviewNotifier.deliver_review_request_buyer(
+            completed_order.id,
             completed_order.buyer_email,
             completed_order.artist_name,
             buyer_review_url
           )
 
           ReviewNotifier.deliver_review_request_vendor(
+            completed_order.id,
             completed_order.vendor_email,
             completed_order.buyer_email,
             vendor_review_url

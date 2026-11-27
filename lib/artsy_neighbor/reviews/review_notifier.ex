@@ -3,7 +3,8 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
 
   alias ArtsyNeighbor.Mailer
 
-  defp deliver(recipient, subject, body) do
+  # `kind` and `order_id` are only for the log if sending fails.
+  defp deliver(recipient, kind, order_id, subject, body) do
     email =
       new()
       |> to(recipient)
@@ -11,62 +12,73 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
       |> subject(subject)
       |> text_body(body)
 
-    with {:ok, _metadata} <- Mailer.deliver(email) do
-      {:ok, email}
-    end
+    # Never crashes; {:error, reason} when the mail wasn't sent.
+    Mailer.send_email(email, kind, order_id: order_id)
   end
 
   @doc """
   Sent to the buyer when their order is marked complete.
   Includes a link to review the vendor.
   """
-  def deliver_review_request_buyer(buyer_email, artist_name, review_url) do
-    deliver(buyer_email, "Your order from #{artist_name} is complete — leave a review", """
+  def deliver_review_request_buyer(order_id, buyer_email, artist_name, review_url) do
+    deliver(
+      buyer_email,
+      :review_request_buyer,
+      order_id,
+      "Your order from #{artist_name} is complete — leave a review",
+      """
 
-    ==============================
+      ==============================
 
-    Hi there,
+      Hi there,
 
-    Your order from #{artist_name} is now complete. We hope you love your new piece!
+      Your order from #{artist_name} is now complete. We hope you love your new piece!
 
-    You have 14 days to leave a review of your experience. Your review helps other
-    buyers know what to expect and helps great artists get noticed.
+      You have 14 days to leave a review of your experience. Your review helps other
+      buyers know what to expect and helps great artists get noticed.
 
-    Leave your review here:
-    #{review_url}
+      Leave your review here:
+      #{review_url}
 
-    Thank you for supporting local art!
+      Thank you for supporting local art!
 
-    — Artsy Neighbour
+      — Artsy Neighbour
 
-    ==============================
-    """)
+      ==============================
+      """
+    )
   end
 
   @doc """
   Sent to the vendor when their order is marked complete.
   Includes a link to review the buyer.
   """
-  def deliver_review_request_vendor(vendor_email, buyer_name, review_url) do
-    deliver(vendor_email, "Order complete — leave a review of your buyer", """
+  def deliver_review_request_vendor(order_id, vendor_email, buyer_name, review_url) do
+    deliver(
+      vendor_email,
+      :review_request_vendor,
+      order_id,
+      "Order complete — leave a review of your buyer",
+      """
 
-    ==============================
+      ==============================
 
-    Hi there,
+      Hi there,
 
-    Your order with #{buyer_name} is now complete. Congratulations on the sale!
+      Your order with #{buyer_name} is now complete. Congratulations on the sale!
 
-    You have 14 days to leave a review of your buyer. Buyer reviews help the
-    community stay safe and welcoming for everyone.
+      You have 14 days to leave a review of your buyer. Buyer reviews help the
+      community stay safe and welcoming for everyone.
 
-    Leave your review here:
-    #{review_url}
+      Leave your review here:
+      #{review_url}
 
-    Thank you for being part of Artsy Neighbour!
+      Thank you for being part of Artsy Neighbour!
 
-    — Artsy Neighbour
+      — Artsy Neighbour
 
-    ==============================
-    """)
+      ==============================
+      """
+    )
   end
 end

@@ -66,19 +66,31 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
   def handle_event("save", %{"user" => user_params}, socket) do
     case Accounts.register_user(user_params) do
       {:ok, user} ->
-        {:ok, _} =
-          Accounts.deliver_login_instructions(
-            user,
-            &url(~p"/users/log-in/#{&1}")
-          )
+        # The account exists either way; only the message differs.
+        # Sending can fail (on the deployed site it always does until
+        # real mail is set up); "Log in with email" sends a new
+        # confirmation link to an unconfirmed account later.
+        login_url = fn token -> url(~p"/users/log-in/#{token}") end
 
-        {:noreply,
-         socket
-         |> put_flash(
-           :info,
-           "An email was sent to #{user.email}, please access it to confirm your account."
-         )
-         |> push_navigate(to: ~p"/users/log-in")}
+        socket =
+          case Accounts.deliver_login_instructions(user, login_url) do
+            {:ok, _email} ->
+              put_flash(
+                socket,
+                :info,
+                "An email was sent to #{user.email}, please access it to confirm your account."
+              )
+
+            {:error, _reason} ->
+              put_flash(
+                socket,
+                :error,
+                "Your account was created, but we couldn't send the email to confirm it. " <>
+                  "Please try \"Log in with email\" later to get a new link."
+              )
+          end
+
+        {:noreply, push_navigate(socket, to: ~p"/users/log-in")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_form(socket, changeset)}

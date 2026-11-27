@@ -125,7 +125,16 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
      |> push_navigate(to: ~p"/users/log-in")}
   end
 
+  # The notice about the dev mailbox, only where that page exists: the
+  # deployed site still uses the local adapter too (no real mail yet),
+  # but has no /dev/mailbox (the router only adds it with :dev_routes).
   defp local_mail_adapter? do
-    Application.get_env(:artsy_neighbor, ArtsyNeighbor.Mailer)[:adapter] == Swoosh.Adapters.Local
+    local_adapter? =
+      Application.get_env(:artsy_neighbor, ArtsyNeighbor.Mailer)[:adapter] ==
+        Swoosh.Adapters.Local
+
+    dev_routes? = Application.get_env(:artsy_neighbor, :dev_routes, false)
+
+    local_adapter? and dev_routes?
   end
 end

@@ -122,14 +122,29 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
 
     case Accounts.change_user_email(user, user_params) do
       %{valid?: true} = changeset ->
-        Accounts.deliver_user_update_email_instructions(
-          Ecto.Changeset.apply_action!(changeset, :insert),
-          user.email,
-          &url(~p"/users/settings/confirm-email/#{&1}")
-        )
+        confirm_url = fn token -> url(~p"/users/settings/confirm-email/#{token}") end
 
-        info = "A link to confirm your email change has been sent to the new address."
-        {:noreply, socket |> put_flash(:info, info)}
+        sent =
+          Accounts.deliver_user_update_email_instructions(
+            Ecto.Changeset.apply_action!(changeset, :insert),
+            user.email,
+            confirm_url
+          )
+
+        case sent do
+          {:ok, _email} ->
+            info = "A link to confirm your email change has been sent to the new address."
+            {:noreply, put_flash(socket, :info, info)}
+
+          {:error, _reason} ->
+            # The address only changes when the link is used, so it
+            # hasn't changed; Accounts has already deleted the token.
+            error =
+              "We couldn't send the email to confirm the new address, " <>
+                "so your email address was not changed. Please try again later."
+
+            {:noreply, put_flash(socket, :error, error)}
+        end
 
       changeset ->
         {:noreply, assign(socket, :email_form, to_form(changeset, action: :insert))}
@@ -161,4 +176,13 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
         {:noreply, assign(socket, password_form: to_form(changeset, action: :insert))}
     end
   end
+
+  # In tests, Swoosh's test mailer sends each email to the sending
+  # process as an `{:email, ...}` message; this page sends one when the
+  # email address is changed, and used to crash on it (the red
+  # FunctionClauseError in the test output). The real mailer never
+  # sends it. (The inbox badge messages are handled by the clauses
+  # every page gets, see `ArtsyNeighborWeb.live_view/0`.)
+  @impl true
+  def handle_info({:email, _email}, socket), do: {:noreply, socket}
 end

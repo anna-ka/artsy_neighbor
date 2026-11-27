@@ -4,25 +4,25 @@ defmodule ArtsyNeighbor.Accounts.UserNotifier do
   alias ArtsyNeighbor.Mailer
   alias ArtsyNeighbor.Accounts.User
 
-  # Delivers the email using the application mailer.
-  defp deliver(recipient, subject, body) do
+  # Delivers the email to `user` using the application mailer. `kind`
+  # and the user's id are only for the log if sending fails.
+  defp deliver(user, kind, subject, body) do
     email =
       new()
-      |> to(recipient)
+      |> to(user.email)
       |> from({"ArtsyNeighbor", "contact@example.com"})
       |> subject(subject)
       |> text_body(body)
 
-    with {:ok, _metadata} <- Mailer.deliver(email) do
-      {:ok, email}
-    end
+    # Never crashes; {:error, reason} when the mail wasn't sent.
+    Mailer.send_email(email, kind, user_id: user.id)
   end
 
   @doc """
   Deliver instructions to update a user email.
   """
   def deliver_update_email_instructions(user, url) do
-    deliver(user.email, "Update email instructions", """
+    deliver(user, :change_email_link, "Update email instructions", """
 
     ==============================
 
@@ -49,7 +49,7 @@ defmodule ArtsyNeighbor.Accounts.UserNotifier do
   end
 
   defp deliver_magic_link_instructions(user, url) do
-    deliver(user.email, "Log in instructions", """
+    deliver(user, :login_link, "Log in instructions", """
 
     ==============================
 
@@ -66,7 +66,7 @@ defmodule ArtsyNeighbor.Accounts.UserNotifier do
   end
 
   defp deliver_confirmation_instructions(user, url) do
-    deliver(user.email, "Confirmation instructions", """
+    deliver(user, :confirmation_link, "Confirmation instructions", """
 
     ==============================
 
