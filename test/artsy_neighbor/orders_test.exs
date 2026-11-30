@@ -190,12 +190,11 @@ defmodule ArtsyNeighbor.OrdersTest do
       assert Decimal.equal?(order.total, Decimal.new("35.00"))
     end
 
-    test "snapshots buyer/vendor email and artist name onto the order" do
+    test "copies the artist's name onto the order" do
       buyer = user_fixture()
       artist = artist_fixture()
       %{order: order} = new_order(buyer: buyer, artist: artist)
 
-      assert order.buyer_email == buyer.email
       assert order.artist_name == artist.nickname
     end
 
@@ -1429,6 +1428,21 @@ defmodule ArtsyNeighbor.OrdersTest do
       {:ok, conversation} = Conversations.find_or_create_conversation(buyer.id, artist.id)
 
       assert Orders.create_order(Scope.for_user(buyer), conversation, []) == {:error, :no_items}
+      assert Orders.list_orders_for_buyer(buyer.id) == []
+    end
+
+    # A profile an admin made without a user has no one to answer the
+    # order. Placing one used to crash; now it is refused.
+    test "an order with an artist profile no user owns is refused" do
+      buyer = user_fixture()
+      artist = artist_fixture(user_id: nil)
+      product = product_fixture(artist_id: artist.id)
+      {:ok, conversation} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+
+      assert Orders.create_order(Scope.for_user(buyer), conversation, [
+               %{product: product, quantity: 1}
+             ]) == {:error, :no_owner}
+
       assert Orders.list_orders_for_buyer(buyer.id) == []
     end
 

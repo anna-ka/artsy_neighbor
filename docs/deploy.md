@@ -506,7 +506,7 @@ scope = Scope.for_user(Accounts.get_user_by_email("<your admin email>"))
 Find the order: all open orders with their id, artist, buyer and total:
 
 ```elixir
-import Ecto.Query; Repo.all(from o in Orders.Order, where: o.status in [:requested, :confirmed], select: {o.id, o.artist_name, o.buyer_email, o.total})
+import Ecto.Query; Repo.all(from o in Orders.Order, join: b in assoc(o, :buyer), where: o.status in [:requested, :confirmed], select: {o.id, o.artist_name, b.email, o.total})
 ```
 
 Cancel it (`42` is the order's id):

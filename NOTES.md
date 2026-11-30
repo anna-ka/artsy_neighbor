@@ -814,9 +814,15 @@ which is mechanical and done once, up front.
         open (and appears with the buyer's first message); both
         review-request emails go to the current address from the
         user row; the dashboard's 3 recent sales are limited in SQL
-        (`Orders.list_recent_orders_for_artist/2`). Next, agreed: stop
-        copying `buyer_email`/`vendor_email` onto orders and drop the
-        two columns (own small commit; nothing reads them now).
+        (`Orders.list_recent_orders_for_artist/2`).
+        *Then, own small commit (2026-11-30):* orders no longer copy
+        `buyer_email`/`vendor_email`; the two columns are dropped
+        (migration `20261130120000`), as nothing read them. Placing an
+        order also no longer looks up the vendor's user row, which
+        crashed for a profile with no owner (one an admin made). Such
+        an order is now refused (`{:error, :no_owner}`, her choice);
+        the work's page says "Sorry, this artist can't take orders on
+        the site yet."
      2. S-9: at most **10 photos per work** and **10 per artist
         profile**, checked in the context before a row is made, and
         shown in the form.
@@ -1254,11 +1260,10 @@ working on the code should keep in mind.
      `former_member_1234`), or show "a former member" for a
      `:removed` user. Pages read the username from the user's row
      (since audit S-7, 2026-11-30), so replacing it there is enough.
-   - **Copies on orders:** each order also stores `buyer_email`,
-     `vendor_email` and `artist_name`, copied when it was placed.
-     Blank them on the person's orders too, or stop storing them
-     (vendors no longer see `buyer_email`; it's used only for the
-     review-request email, which could read the user's row instead).
+   - **Copies on orders:** each order stores `artist_name`, copied
+     when it was placed. Forgetting a vendor should blank it on their
+     orders too. (Orders no longer copy the buyer's or vendor's email
+     since 2026-11-30.)
    - **What the person wrote:** messages, reviews, report texts. The
      hardest part: the other person in a conversation has a stake in
      it, and artist reviews are public. Options range from keeping

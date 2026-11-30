@@ -66,11 +66,10 @@ defmodule ArtsyNeighbor.TypedTextTest do
        fn attrs -> User.registration_changeset(%User{}, attrs, validate_unique: false) end, []},
       {"User.email_changeset",
        fn attrs -> User.email_changeset(%User{}, attrs, validate_unique: false) end, []},
-      # The buyer's and vendor's emails and the artist's name are copied
-      # from the user and the profile, which have their own limits; the
-      # token is made by the server.
+      # The artist's name is copied from the profile, which has its own
+      # limit; the token is made by the server.
       {"Order.changeset", fn attrs -> Order.changeset(%Order{}, attrs) end,
-       [:complete_token, :buyer_email, :vendor_email, :artist_name]},
+       [:complete_token, :artist_name]},
       # The title is copied from the product (at most 100); the return
       # policy is a fixed sentence.
       {"OrderItem.changeset", fn attrs -> OrderItem.changeset(%OrderItem{}, attrs) end,

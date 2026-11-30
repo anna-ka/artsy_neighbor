@@ -25,8 +25,6 @@ defmodule ArtsyNeighbor.Orders.Order do
 
     field :completed_at, :utc_datetime
 
-    field :buyer_email, :string
-    field :vendor_email, :string
     field :artist_name, :string
 
     belongs_to :conversation, ArtsyNeighbor.Conversations.Conversation
@@ -87,8 +85,6 @@ defmodule ArtsyNeighbor.Orders.Order do
       :buyer_id,
       :artist_id,
       :completed_at,
-      :buyer_email,
-      :vendor_email,
       :artist_name
     ])
     |> TypedText.remove_null_characters()

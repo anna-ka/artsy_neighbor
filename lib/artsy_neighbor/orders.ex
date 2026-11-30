@@ -111,7 +111,9 @@ defmodule ArtsyNeighbor.Orders do
     (Products.for_sale?/1),
   - {:error, :invalid_quantity} if a quantity isn't a positive integer
     or is above OrderItem.max_quantity/0,
-  - {:error, :unique_work} if a one-of-a-kind work has quantity above 1.
+  - {:error, :unique_work} if a one-of-a-kind work has quantity above 1,
+  - {:error, :no_owner} if the artist profile has no owner (one an admin
+    made without a user): no one could answer the order.
   """
   def create_order(scope, %Conversation{} = conversation, items, delivery_method \\ :pickup) do
     cond do
@@ -133,11 +135,19 @@ defmodule ArtsyNeighbor.Orders do
       Enum.any?(items, fn %{product: p, quantity: q} -> p.unique_work and q > 1 end) ->
         {:error, :unique_work}
 
+      not artist_has_owner?(conversation.artist_id) ->
+        {:error, :no_owner}
+
       true ->
         buyer = scope.user
         artist = Repo.get!(Artist, conversation.artist_id)
         do_create_order(conversation, buyer, artist, items, delivery_method)
     end
+  end
+
+  # True if the artist profile belongs to a user (its user_id is set).
+  defp artist_has_owner?(artist_id) do
+    Repo.exists?(from(a in Artist, where: a.id == ^artist_id and not is_nil(a.user_id)))
   end
 
   # A whole number from 1 to OrderItem.max_quantity/0.
@@ -159,7 +169,6 @@ defmodule ArtsyNeighbor.Orders do
   # one Multi so a failure partway through (e.g. a duplicate item) leaves no
   # partial order behind.
   defp do_create_order(conversation, buyer, artist, items, delivery_method) do
-    vendor_user = Repo.get!(User, artist.user_id)
     {subtotal, platform_fee, total} = calculate_totals(items)
 
     Multi.new()
@@ -174,8 +183,6 @@ defmodule ArtsyNeighbor.Orders do
         subtotal: subtotal,
         platform_fee: platform_fee,
         total: total,
-        buyer_email: buyer.email,
-        vendor_email: vendor_user.email,
         artist_name: artist.nickname
       })
     )
@@ -492,9 +499,9 @@ defmodule ArtsyNeighbor.Orders do
       Repo.one(from(a in Artist, where: a.id == ^order.artist_id, select: a.user_id))
 
     # Each email goes to the person's address as it is now (they may
-    # have changed it since ordering), read from their user row, not
-    # from the copy on the order. The vendor's email names the buyer
-    # by username, never by email.
+    # have changed it since ordering), read from their user row. The
+    # order keeps no copy of either address. The vendor's email names
+    # the buyer by username, never by email.
     buyer = Repo.get!(User, order.buyer_id)
     vendor_user = vendor_user_id && Repo.get(User, vendor_user_id)
 

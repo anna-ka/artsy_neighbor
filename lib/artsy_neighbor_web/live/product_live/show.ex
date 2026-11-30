@@ -173,8 +173,9 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
   # artist (starting one if there is none), then opens the conversation,
   # where the two of them arrange the rest.
   # Orders refuses a one-of-a-kind work that is already in the order
-  # ({:error, :unique_work}), and a work the order already holds
-  # OrderItem.max_quantity/0 of ({:error, :quantity_limit}).
+  # ({:error, :unique_work}), a work the order already holds
+  # OrderItem.max_quantity/0 of ({:error, :quantity_limit}), and a new
+  # order with an artist profile no user owns ({:error, :no_owner}).
   def handle_event("request_to_buy", _params, socket) do
     product = socket.assigns.product
     scope = socket.assigns.current_scope
@@ -201,6 +202,10 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
 
       {:error, :not_available} ->
         {:noreply, put_flash(socket, :error, "Sorry, this work is no longer for sale.")}
+
+      {:error, :no_owner} ->
+        {:noreply,
+         put_flash(socket, :error, "Sorry, this artist can't take orders on the site yet.")}
 
       {:error, :quantity_limit} ->
         {:noreply,

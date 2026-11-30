@@ -4,6 +4,7 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
   import ArtsyNeighbor.AccountsFixtures, only: [admin_scope_fixture: 0]
 
   import Phoenix.LiveViewTest
+  import ArtsyNeighbor.ArtistsFixtures, only: [artist_fixture: 1]
   import ArtsyNeighbor.ProductsFixtures
   import ArtsyNeighbor.OrdersFixtures
   import ArtsyNeighbor.ReviewsFixtures
@@ -325,6 +326,19 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
       html = view |> element("button", "Request to buy") |> render_click()
 
       assert html =~ "Sorry, this work is no longer for sale."
+      assert ArtsyNeighbor.Orders.list_orders_for_buyer(buyer.id) == []
+    end
+
+    test "Request to buy is refused for a work whose artist profile no user owns",
+         %{conn: conn} do
+      %{conn: conn, user: buyer} = register_and_log_in_user(%{conn: conn})
+      artist = artist_fixture(user_id: nil)
+      product = product_fixture(artist_id: artist.id)
+      {:ok, view, _html} = live(conn, ~p"/products/#{product}")
+
+      html = view |> element("button", "Request to buy") |> render_click()
+
+      assert html =~ "Sorry, this artist can&#39;t take orders on the site yet."
       assert ArtsyNeighbor.Orders.list_orders_for_buyer(buyer.id) == []
     end
 
