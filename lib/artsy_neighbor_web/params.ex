@@ -110,6 +110,97 @@ defmodule ArtsyNeighborWeb.Params do
   def parse_search(_other), do: nil
 
   @doc """
+  The "Back to ..." link of a page opened with `?return_to=...` and
+  `?return_label=...` in its address, as `{return_to, return_label}`
+  (see `parse_return_to/1` and `parse_return_label/1`). Both are nil
+  when `return_to` isn't a page on this site: a label alone has nowhere
+  to lead, so it isn't kept either. The label alone can be nil (some
+  pages then say "Go back").
+
+  Every page with a Back link reads it through this function, never
+  from the params directly.
+  """
+  def parse_back_link(params) when is_map(params) do
+    case parse_return_to(Map.get(params, "return_to")) do
+      nil -> {nil, nil}
+      return_to -> {return_to, parse_return_label(Map.get(params, "return_label"))}
+    end
+  end
+
+  def parse_back_link(_other), do: {nil, nil}
+
+  @doc """
+  The page a "Back to ..." link leads to, from `?return_to=` in the
+  address: the value only if it is a path on this site ("/vendor",
+  "/artists/5/store?page=2"), nil otherwise. The page then shows no
+  "Back" link.
+
+  Anyone can make a link to one of our pages with any `return_to`,
+  so this refuses:
+
+    * another site: "https://elsewhere.example", and "//elsewhere.example"
+      or "/\\elsewhere.example", which browsers also read as another site
+    * any character that isn't a visible ASCII character: spaces, tabs,
+      line breaks, and every non-ASCII character (invisible ones like a
+      zero-width space too). Browsers quietly drop some of them, so
+      "/<tab>/elsewhere" would become "//elsewhere". Our own paths are
+      all plain ASCII (ids, and anything else in them percent-encoded).
+    * any backslash, which browsers may read as "/"
+    * `javascript:` and other schemes (they crashed the page: LiveView
+      refuses them in a link)
+    * anything that isn't text (a map or a list from `?return_to[a]=b`)
+  """
+  def parse_return_to(path) when is_binary(path) do
+    if local_path?(path) do
+      path
+    else
+      nil
+    end
+  end
+
+  def parse_return_to(_other), do: nil
+
+  # True for "/..." whose second character isn't another "/", made only
+  # of visible ASCII characters ("!" to "~"), with no backslash.
+  defp local_path?(path) do
+    String.starts_with?(path, "/") and
+      not String.starts_with?(path, "//") and
+      not String.contains?(path, "\\") and
+      not Regex.match?(~r/[^\x21-\x7E]/, path)
+  end
+
+  # Every label a "Back to ..." link may show. The label comes from the
+  # address, and anyone can make a link with any text in it, so a label
+  # of our own choosing is the only one shown: otherwise a made-up link
+  # could put "Your account is locked, call ..." on one of our pages,
+  # next to a working link.
+  #
+  # A page that links with a new `return_label` must add it here. A test
+  # (back_labels_test.exs) finds every `return_label` written in the
+  # code and fails if one is missing.
+  @back_labels [
+    "Artist Dashboard",
+    "Artist Directory",
+    "Artist page",
+    "Back to editing",
+    "Order details",
+    "Product page",
+    "Sale details",
+    "Style guide"
+  ]
+
+  @doc "Every label a \"Back to ...\" link may show (see `parse_return_label/1`)."
+  def back_labels, do: @back_labels
+
+  @doc """
+  The name of the page a "Back to ..." link leads to, from
+  `?return_label=` in the address: the value only if it is one of our
+  own labels (`back_labels/0`), nil otherwise.
+  """
+  def parse_return_label(label) when label in @back_labels, do: label
+  def parse_return_label(_other), do: nil
+
+  @doc """
   The filters of a list page (search, category, sort, ...) from its
   address, keeping only the values the page can use. Anyone can type
   an address, so `?category_id=abc` or `?sort_by=anything` must not

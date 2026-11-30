@@ -146,4 +146,78 @@ defmodule ArtsyNeighborWeb.ParamsTest do
       end
     end
   end
+
+  describe "parse_return_to/1" do
+    test "a path on this site" do
+      for good <- ["/", "/vendor", "/artists/5/store?page=2&preview=1", "/orders/12"] do
+        assert Params.parse_return_to(good) == good
+      end
+    end
+
+    test "nil for another site, a scheme, invisible characters or what isn't text" do
+      bad = [
+        "https://elsewhere.example",
+        "//elsewhere.example",
+        "/\\elsewhere.example",
+        "/\t/elsewhere.example",
+        "/\n/elsewhere.example",
+        " //elsewhere.example",
+        "/\u200B/elsewhere.example",
+        "/artists\u00A0",
+        "/caf\u00E9",
+        "/a b",
+        "/a\\b",
+        "/" <> <<0>>,
+        "/" <> <<255>>,
+        "javascript:alert(1)",
+        "vendor",
+        "",
+        nil,
+        ["/vendor"],
+        %{"a" => "/vendor"}
+      ]
+
+      for value <- bad do
+        assert Params.parse_return_to(value) == nil, "expected nil for #{inspect(value)}"
+      end
+    end
+  end
+
+  describe "parse_return_label/1" do
+    test "one of our own labels" do
+      for label <- Params.back_labels() do
+        assert Params.parse_return_label(label) == label
+      end
+    end
+
+    test "nil for any other text, or what isn't text" do
+      made_up = ["Back", "", " ", "Your account is locked", "artist page", "Artist page "]
+
+      for bad <- made_up ++ [nil, ["Artist page"], %{"a" => "Artist page"}] do
+        assert Params.parse_return_label(bad) == nil, "expected nil for #{inspect(bad)}"
+      end
+    end
+  end
+
+  describe "parse_back_link/1" do
+    test "a page on this site and its label" do
+      params = %{"return_to" => "/vendor", "return_label" => "Artist Dashboard"}
+      assert Params.parse_back_link(params) == {"/vendor", "Artist Dashboard"}
+    end
+
+    test "the page alone when the label isn't one of ours" do
+      params = %{"return_to" => "/vendor", "return_label" => "Hello"}
+      assert Params.parse_back_link(params) == {"/vendor", nil}
+    end
+
+    test "neither when return_to isn't a page on this site" do
+      for return_to <- ["https://elsewhere.example", nil, ["/vendor"]] do
+        params = %{"return_to" => return_to, "return_label" => "Artist Dashboard"}
+        assert Params.parse_back_link(params) == {nil, nil}
+      end
+
+      assert Params.parse_back_link(%{}) == {nil, nil}
+      assert Params.parse_back_link(nil) == {nil, nil}
+    end
+  end
 end

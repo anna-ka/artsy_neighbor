@@ -54,9 +54,6 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
       mediums: 1
     ]
 
-  # Query params that every tab link keeps.
-  @kept_params ["preview", "return_to", "return_label"]
-
   # What each of the Shop tab's filters may hold (see
   # Params.clean_filters/2); anything else in the address is ignored.
   # The sort choices are the ones besides the default, "Newest first"
@@ -111,6 +108,19 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
     |> push_navigate(to: ~p"/artists")
   end
 
+  # The query params that every tab link keeps: `preview` and the
+  # "Back to ..." link (`return_to`, `return_label`). Each is checked
+  # first (see Params.parse_back_link/1): anyone can make a link with
+  # any values, and they go into every tab's address and the Back link.
+  # A value that doesn't pass is left out.
+  defp kept_params(params) do
+    preview = if Map.get(params, "preview") == "1", do: "1", else: nil
+    {return_to, return_label} = Params.parse_back_link(params)
+
+    %{"preview" => preview, "return_to" => return_to, "return_label" => return_label}
+    |> Map.reject(fn {_key, value} -> value == nil end)
+  end
+
   # True when the logged-in vendor is looking at their own profile
   # with ?preview=1.
   defp owner_previewing?(artist, params, socket) do
@@ -141,10 +151,12 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
     same_artist? = socket.assigns[:artist] != nil && socket.assigns.artist.id == artist.id
     photo_index = if same_artist?, do: socket.assigns.photo_index, else: 0
 
+    kept_params = kept_params(params)
+
     socket
-    |> assign(:return_to, Map.get(params, "return_to"))
-    |> assign(:return_label, Map.get(params, "return_label"))
-    |> assign(:kept_params, Map.take(params, @kept_params))
+    |> assign(:return_to, kept_params["return_to"])
+    |> assign(:return_label, kept_params["return_label"])
+    |> assign(:kept_params, kept_params)
     |> assign(:artist, artist)
     |> assign(:audience, audience)
     |> assign(:own_profile, own_profile?(artist, socket))

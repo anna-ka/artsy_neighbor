@@ -157,7 +157,10 @@ doesn't cost real efficiency.
   (`list_<entity>_all_status/0`). Contexts with a status field also expose a
   composable `with_status(query, status)` filter (`nil` = no filter).
 - Back navigation uses `return_to` + `return_label` query params rather than
-  browser history.
+  browser history. Pages read them only through
+  `ArtsyNeighborWeb.Params.parse_back_link/1` (a path on this site, and a
+  label from `Params.back_labels/0`); a new label must be added to that
+  list (`back_labels_test.exs` checks).
 - `ProductImage` / `ArtistImage` field is `path`, not `url`. It holds either an
   old-style web path starting with `/` or a storage key (a folder of sizes).
   Never put it in `src=` directly: always `Images.url(image.path, size)` with

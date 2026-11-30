@@ -7,6 +7,7 @@ defmodule ArtsyNeighborWeb.FlagLive.New do
 
   alias ArtsyNeighbor.Reviews
   import ArtsyNeighborWeb.CustomComponents, only: [back: 1]
+  import ArtsyNeighborWeb.Params, only: [parse_back_link: 1]
 
   def mount(_params, _session, socket) do
     {:ok, assign(socket, return_to: nil, return_label: nil)}
@@ -18,8 +19,11 @@ defmodule ArtsyNeighborWeb.FlagLive.New do
         socket
       ) do
     current_user = socket.assigns.current_scope.user
-    return_to = Map.get(params, "return_to")
-    return_label = Map.get(params, "return_label")
+    # Where to go back to: only a page on this site, with one of our own
+    # labels (see Params.parse_back_link/1). Unchecked, another site's
+    # address made push_navigate crash after the report was saved, and
+    # `javascript:` crashed the page.
+    {return_to, return_label} = parse_back_link(params)
     fallback = return_to || ~p"/"
 
     socket =

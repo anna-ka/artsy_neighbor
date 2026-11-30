@@ -6,7 +6,8 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
   alias ArtsyNeighborWeb.PhotoUploads
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1, back: 1]
-  import ArtsyNeighborWeb.Params, only: [parse_id: 1]
+
+  import ArtsyNeighborWeb.Params, only: [parse_id: 1, parse_back_link: 1]
 
   @impl true
   def mount(params, _session, socket) do
@@ -33,10 +34,13 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
         _ -> -1
       end
 
+    # The "Back to ..." link: only a page on this site, with one of our
+    # own labels (see Params.parse_back_link/1).
+    {return_to, return_label} = parse_back_link(params)
+
     socket =
       socket
-      |> assign(:return_to, Map.get(params, "return_to"))
-      |> assign(:return_label, Map.get(params, "return_label"))
+      |> assign(return_to: return_to, return_label: return_label)
       |> assign(step: step)
 
     {:noreply, socket}

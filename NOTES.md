@@ -666,12 +666,33 @@ which is mechanical and done once, up front.
           null characters, the artist sort on the Shop tab's query).
           Also found: `return_to` / `return_label` crash five pages
           and lead off-site — that is S-12, next.
-          NEXT: S-12 as its own commit: `Params.parse_return_to/1`
-          (only a path on this site: starts with one `/`, next
-          character not `/` or `\`; else nil) and `return_label`
-          through `parse_text`, at every place that reads them
-          (artist page, product page, report form, vendor profile
-          form, admin category form). Then, as its own commit, the
+          S-12 (`return_to` / `return_label` used as given): *DONE*
+          2026-11-30. Every page with a "Back to ..." link reads it
+          through `Params.parse_back_link/1`, never from the params.
+          `return_to` must be a path on this site
+          (`parse_return_to/1`: starts with one `/`, then not `/`;
+          only visible ASCII characters, so no space, tab, line break
+          or non-ASCII character, and no backslash: browsers drop
+          some, so "/<tab>/elsewhere" would become "//elsewhere");
+          else no Back link. The label must be one of our own
+          (`Params.back_labels/0`, e.g. "Artist Dashboard"), else
+          none: a made-up link could otherwise put any text on our
+          pages. A page that links with a new `return_label` must add
+          it to that list; `back_labels_test.exs` finds every one in
+          the code and fails if it's missing. Used by the artist page
+          (also for what every tab link carries along: a label only
+          with a good `return_to`, `preview` only as "1"), the
+          product page, the vendor profile form and the report form
+          (which now goes home instead of crashing after the report
+          was saved). The admin category form already took only
+          "show"/"index"; the login return path is set by the server.
+          Test `return_to_test.exs`. From its code review (fixed in
+          the same commit): the label was any text (now our own list,
+          which also settles an empty label and one cut mid-letter),
+          the doc promised more than the check did, a refused
+          `return_to` left its label in the tab links, and four pages
+          repeated the two checks (now `parse_back_link/1`).
+          NEXT: as its own commit, the
           forms above that crash on fields that aren't a map (also:
           the Shop tab's `choose_collection` without an `id` has no
           catch-all clause). Then C-6 + C-7: `with_locked_order` like Products'
@@ -710,11 +731,8 @@ which is mechanical and done once, up front.
 5. **Email + focused security check** — real outgoing mail (#2, #10);
    basic authorization checks (can a vendor touch another vendor's data,
    can a buyer see another buyer's orders, upload safety) — part of #21.
-   Includes the `return_to` links (noted 2026-10-26): "Back to …" links
-   and the report form (`FlagLive.New`) use `return_to` from the address
-   as it comes, so a crafted link could send a visitor to another site.
-   Accept only paths on our own site (starting with one `/`, not `//`),
-   in one shared check.
+   The `return_to` links (noted 2026-10-26): *DONE* 2026-11-30 as
+   audit S-12 (step 2 above).
    *Added 2026-11-14:* account security for every outside service
    (#36) — not urgent for the private preview, but done meticulously
    before testers and again before launch.

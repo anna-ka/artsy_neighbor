@@ -334,13 +334,14 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
       {:ok, view, _html} = live(conn, ~p"/products/#{product}")
       refute has_element?(view, ".back-under-menu")
 
-      query = [return_to: "/artists/#{product.artist_id}/store", return_label: "Back to the shop"]
+      # The label must be one of Params.back_labels/0 (audit S-12).
+      query = [return_to: "/artists/#{product.artist_id}/store", return_label: "Artist page"]
       {:ok, view, _html} = live(conn, ~p"/products/#{product}?#{query}")
 
       assert has_element?(
                view,
                ~s|.back-under-menu[href="/artists/#{product.artist_id}/store"]|,
-               "Back to the shop"
+               "Artist page"
              )
     end
   end

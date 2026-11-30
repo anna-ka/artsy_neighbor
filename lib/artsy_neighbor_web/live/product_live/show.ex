@@ -60,12 +60,14 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
 
       {product, audience} ->
         images = Products.list_images_for_product(product.id)
+        # The "Back to ..." link: only a page on this site, with one of
+        # our own labels (see Params.parse_back_link/1).
+        {return_to, return_label} = Params.parse_back_link(params)
 
         socket =
           socket
           |> maybe_flash_preview(audience)
-          |> assign(:return_to, Map.get(params, "return_to"))
-          |> assign(:return_label, Map.get(params, "return_label"))
+          |> assign(return_to: return_to, return_label: return_label)
           |> assign(:product, product)
           |> assign(:own_work, own_work?(product, socket))
           |> assign(:images, images)
