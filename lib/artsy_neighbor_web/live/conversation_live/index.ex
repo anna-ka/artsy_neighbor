@@ -1,6 +1,8 @@
 defmodule ArtsyNeighborWeb.ConversationLive.Index do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   # This page handles the inbox badge messages itself (see handle_info
   # below), so it doesn't need the shared fallbacks from ArtsyNeighborWeb.
   @handles_badge_messages true
@@ -17,8 +19,6 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
 
   alias ArtsyNeighbor.Conversations
   alias ArtsyNeighbor.Images
-
-  require Logger
 
   def mount(_params, _session, socket) do
     user = socket.assigns.current_scope.user
@@ -170,9 +170,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
   # instead of crashing the page. On the deployed site this is the page's
   # only handle_event: the dev delete above isn't compiled there.
   def handle_event(event, _params, socket) do
-    Logger.warning("ConversationLive.Index: unexpected event #{inspect(event)}")
-
-    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   # Formats last_event_at for display in the inbox list:

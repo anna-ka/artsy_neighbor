@@ -69,6 +69,40 @@ defmodule ArtsyNeighborWeb.Params do
   def parse_text(_other), do: nil
 
   @doc """
+  A form's fields as the browser sent them (`%{"title" => "...", ...}`),
+  keeping only the values a real form sends: text, or a list of text (a
+  box that can hold several values). Null characters are taken out of
+  the text: Postgres refuses them, so the save would crash.
+
+  A hand-made event can send a map, or a list holding maps or numbers,
+  as one field's value. The changeset would only call it invalid, but
+  the form would then crash putting it back into its box. Such a value
+  is dropped, as if the field hadn't been sent.
+
+  Takes a map; each form's handler checks that first.
+  """
+  def form_fields(fields) when is_map(fields) do
+    Enum.reduce(fields, %{}, fn {name, value}, kept ->
+      case form_value(value) do
+        nil -> kept
+        clean -> Map.put(kept, name, clean)
+      end
+    end)
+  end
+
+  defp form_value(text) when is_binary(text), do: String.replace(text, <<0>>, "")
+
+  defp form_value(list) when is_list(list) do
+    if Enum.all?(list, fn item -> is_binary(item) end) do
+      Enum.map(list, fn item -> String.replace(item, <<0>>, "") end)
+    else
+      nil
+    end
+  end
+
+  defp form_value(_other), do: nil
+
+  @doc """
   Turns a star rating sent by the browser ("4") into an integer from 1
   to 5. Returns nil for anything else ("abc", "0", "6", "4.5").
   """

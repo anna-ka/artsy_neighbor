@@ -1,6 +1,8 @@
 defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Products.Product
@@ -8,7 +10,7 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
   alias ArtsyNeighborWeb.PhotoUploads
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1, back: 1]
-  import ArtsyNeighborWeb.Params, only: [parse_id: 1]
+  import ArtsyNeighborWeb.Params, only: [parse_id: 1, form_fields: 1]
 
   @impl true
   def mount(params, _session, socket) do
@@ -91,8 +93,11 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
   end
 
   @impl true
-  def handle_event("validate", %{"product" => product_params}, socket) do
-    changeset = Products.change_product(socket.assigns.product, product_params)
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("validate", %{"product" => product_params}, socket)
+      when is_map(product_params) do
+    changeset = Products.change_product(socket.assigns.product, form_fields(product_params))
     {:noreply, assign(socket, form: to_form(changeset, action: :validate))}
   end
 
@@ -106,9 +111,10 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
     {:noreply, socket}
   end
 
-  def handle_event("save", %{"product" => product_params} = params, socket) do
+  def handle_event("save", %{"product" => product_params} = params, socket)
+      when is_map(product_params) do
     save_action = Map.get(params, "save_action", "save")
-    save_product(socket, socket.assigns.live_action, product_params, save_action)
+    save_product(socket, socket.assigns.live_action, form_fields(product_params), save_action)
   end
 
   # "Remove" next to a stored photo. Only photos of the product being
@@ -146,10 +152,11 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
   end
 
   @impl true
-  def handle_event("save_new_collection", %{"name" => name}, socket) do
+  def handle_event("save_new_collection", %{"name" => name}, socket) when is_binary(name) do
     scope = socket.assigns.current_scope
     artist = scope.artist
-    name = String.trim(name)
+    # Null characters taken out, as in every form (see Params.form_fields/1).
+    name = name |> String.replace(<<0>>, "") |> String.trim()
 
     if name == "" do
       {:noreply, socket}
@@ -215,6 +222,13 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
       # already last, nothing to do
       {:noreply, socket}
     end
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp swap_images(socket, a, b) do

@@ -1,6 +1,10 @@
 defmodule ArtsyNeighborWeb.UserLive.Registration do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
+  import ArtsyNeighborWeb.Params, only: [form_fields: 1]
+
   alias ArtsyNeighbor.Accounts
   alias ArtsyNeighbor.Accounts.User
 
@@ -63,8 +67,10 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
   end
 
   @impl true
-  def handle_event("save", %{"user" => user_params}, socket) do
-    case Accounts.register_user(user_params) do
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("save", %{"user" => user_params}, socket) when is_map(user_params) do
+    case Accounts.register_user(form_fields(user_params)) do
       {:ok, user} ->
         # The account exists either way; only the message differs.
         # Sending can fail (on the deployed site it always does until
@@ -97,10 +103,16 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
     end
   end
 
-  def handle_event("validate", %{"user" => user_params}, socket) do
-    # changeset = Accounts.change_user_email(%User{}, user_params, validate_unique: false)
-    changeset = Accounts.change_user_registration(%User{}, user_params)
+  def handle_event("validate", %{"user" => user_params}, socket) when is_map(user_params) do
+    changeset = Accounts.change_user_registration(%User{}, form_fields(user_params))
     {:noreply, assign_form(socket, Map.put(changeset, :action, :validate))}
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp assign_form(socket, %Ecto.Changeset{} = changeset) do

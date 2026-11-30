@@ -1,6 +1,8 @@
 defmodule ArtsyNeighborWeb.ConversationLive.Show do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Conversations
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.Orders
@@ -12,9 +14,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   alias ArtsyNeighbor.Artists
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1]
-  import ArtsyNeighborWeb.Params, only: [parse_id: 1]
-
-  require Logger
+  import ArtsyNeighborWeb.Params, only: [parse_id: 1, parse_text: 1, form_fields: 1]
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -572,16 +572,21 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   #   end
   # end
 
-  def handle_event("validate_msg", %{"conversation_event" => params}, socket) do
+  # The form's fields always come as a map, and the message as text;
+  # anything else (only a hand-made event) falls through to the
+  # catch-all at the end.
+  def handle_event("validate_msg", %{"conversation_event" => params}, socket)
+      when is_map(params) do
     changeset =
       %ConversationEvent{}
-      |> ConversationEvent.message_changeset(params)
+      |> ConversationEvent.message_changeset(form_fields(params))
       |> Map.put(:action, :validate)
 
     {:noreply, assign(socket, :form, to_form(changeset))}
   end
 
-  def handle_event("post_msg", %{"conversation_event" => %{"body" => body}}, socket) do
+  def handle_event("post_msg", %{"conversation_event" => %{"body" => body}}, socket)
+      when is_binary(body) do
     conversation = socket.assigns.conversation
     sender = socket.assigns.current_scope.user
 
@@ -654,7 +659,9 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   # The order id comes from the form's hidden field. (The
   # schedule_pickup_order_id assign only says which order's form is
   # showing.)
-  def handle_event("submit_schedule", %{"schedule" => params}, socket) do
+  def handle_event("submit_schedule", %{"schedule" => params}, socket) when is_map(params) do
+    params = form_fields(params)
+
     with true <- vendor?(socket),
          %Order{status: :confirmed} = order <-
            open_order_from_event(socket, params["order_id"]) do
@@ -813,9 +820,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   # Logs only the event's name, not its fields, which may hold someone's
   # message text.
   def handle_event(event, _params, socket) do
-    Logger.warning("ConversationLive.Show: unexpected event #{inspect(event)}")
-
-    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   def handle_info({:new_message, conv_event}, socket) do
@@ -866,10 +871,11 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   defp schedule_pickup_from_form(socket, order, params) do
     artist = socket.assigns.current_scope.artist
 
-    date_raw = String.trim(params["date"] || "")
-    time_raw = String.trim(params["time"] || "")
-    address = String.trim(params["address"] || "")
-    instructions = String.trim(params["instructions"] || "")
+    # Each field as text ("" if missing, or a list a hand-made event sent).
+    date_raw = String.trim(parse_text(params["date"]) || "")
+    time_raw = String.trim(parse_text(params["time"]) || "")
+    address = String.trim(parse_text(params["address"]) || "")
+    instructions = String.trim(parse_text(params["instructions"]) || "")
     save_default = params["save_default"] == "true"
 
     cond do

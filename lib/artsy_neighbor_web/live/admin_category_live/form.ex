@@ -1,6 +1,10 @@
 defmodule ArtsyNeighborWeb.AdminCategoryLive.Form do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
+  import ArtsyNeighborWeb.Params, only: [form_fields: 1]
+
   alias ArtsyNeighbor.Admin.AdminCategories
   alias ArtsyNeighbor.Categories.Category
 
@@ -72,14 +76,27 @@ defmodule ArtsyNeighborWeb.AdminCategoryLive.Form do
   end
 
   @impl true
-  def handle_event("validate", %{"category" => category_params}, socket) do
-    changeset = AdminCategories.change_category(socket.assigns.category, category_params)
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("validate", %{"category" => category_params}, socket)
+      when is_map(category_params) do
+    changeset =
+      AdminCategories.change_category(socket.assigns.category, form_fields(category_params))
+
     {:noreply, assign(socket, form: to_form(changeset, action: :validate))}
   end
 
   @impl true
-  def handle_event("save", %{"category" => category_params}, socket) do
-    save_category(socket, socket.assigns.live_action, category_params)
+  def handle_event("save", %{"category" => category_params}, socket)
+      when is_map(category_params) do
+    save_category(socket, socket.assigns.live_action, form_fields(category_params))
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp save_category(socket, :edit, category_params) do

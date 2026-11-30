@@ -4,6 +4,9 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
   on_mount {ArtsyNeighborWeb.UserAuth, :require_sudo_mode}
 
   alias ArtsyNeighbor.Accounts
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
+  import ArtsyNeighborWeb.Params, only: [form_fields: 1]
 
   @impl true
   def render(assigns) do
@@ -103,8 +106,11 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
   end
 
   @impl true
-  def handle_event("validate_email", params, socket) do
-    %{"user" => user_params} = params
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("validate_email", %{"user" => user_params}, socket)
+      when is_map(user_params) do
+    user_params = form_fields(user_params)
 
     email_form =
       socket.assigns.current_scope.user
@@ -115,8 +121,8 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
     {:noreply, assign(socket, email_form: email_form)}
   end
 
-  def handle_event("update_email", params, socket) do
-    %{"user" => user_params} = params
+  def handle_event("update_email", %{"user" => user_params}, socket) when is_map(user_params) do
+    user_params = form_fields(user_params)
     user = socket.assigns.current_scope.user
     true = Accounts.sudo_mode?(user)
 
@@ -151,8 +157,9 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
     end
   end
 
-  def handle_event("validate_password", params, socket) do
-    %{"user" => user_params} = params
+  def handle_event("validate_password", %{"user" => user_params}, socket)
+      when is_map(user_params) do
+    user_params = form_fields(user_params)
 
     password_form =
       socket.assigns.current_scope.user
@@ -163,8 +170,9 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
     {:noreply, assign(socket, password_form: password_form)}
   end
 
-  def handle_event("update_password", params, socket) do
-    %{"user" => user_params} = params
+  def handle_event("update_password", %{"user" => user_params}, socket)
+      when is_map(user_params) do
+    user_params = form_fields(user_params)
     user = socket.assigns.current_scope.user
     true = Accounts.sudo_mode?(user)
 
@@ -175,6 +183,13 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
       changeset ->
         {:noreply, assign(socket, password_form: to_form(changeset, action: :insert))}
     end
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   # In tests, Swoosh's test mailer sends each email to the sending

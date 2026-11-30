@@ -2,6 +2,9 @@ defmodule ArtsyNeighborWeb.UserLive.Confirmation do
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighbor.Accounts
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
+  import ArtsyNeighborWeb.Params, only: [form_fields: 1]
 
   @impl true
   def render(assigns) do
@@ -90,7 +93,17 @@ defmodule ArtsyNeighborWeb.UserLive.Confirmation do
   end
 
   @impl true
-  def handle_event("submit", %{"user" => params}, socket) do
-    {:noreply, assign(socket, form: to_form(params, as: "user"), trigger_submit: true)}
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("submit", %{"user" => params}, socket) when is_map(params) do
+    form = to_form(form_fields(params), as: "user")
+    {:noreply, assign(socket, form: form, trigger_submit: true)}
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 end

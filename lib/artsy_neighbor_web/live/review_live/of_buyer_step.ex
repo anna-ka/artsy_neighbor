@@ -7,11 +7,11 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
   # The 30-day edit window is enforced by Reviews.update_buyer_review/2.
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Reviews
   alias ArtsyNeighborWeb.Params
-
-  require Logger
 
   def mount(%{"id" => id}, _session, socket) do
     order = Orders.get_order!(Params.parse_id!(id))
@@ -131,9 +131,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
   # crashing the page. Logs only the event's name, not its fields, which
   # may hold review text.
   def handle_event(event, _params, socket) do
-    Logger.warning("ReviewLive.OfBuyerStep: unexpected event #{inspect(event)}")
-
-    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp star_label(n) do

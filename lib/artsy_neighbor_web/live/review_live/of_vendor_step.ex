@@ -8,11 +8,11 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfVendorStep do
   # order, the form is pre-filled and submit calls update instead of create.
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Reviews
   alias ArtsyNeighborWeb.Params
-
-  require Logger
 
   def mount(%{"id" => id}, _session, socket) do
     order = Orders.get_order!(Params.parse_id!(id))
@@ -135,9 +135,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfVendorStep do
   # crashing the page. Logs only the event's name, not its fields, which
   # may hold review text.
   def handle_event(event, _params, socket) do
-    Logger.warning("ReviewLive.OfVendorStep: unexpected event #{inspect(event)}")
-
-    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp star_label(n) do

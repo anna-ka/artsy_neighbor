@@ -1,12 +1,12 @@
 defmodule ArtsyNeighborWeb.AdminProductLive.Show do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Images
   alias ArtsyNeighborWeb.Params
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1]
-
-  require Logger
 
   @impl true
   def mount(_params, _session, socket) do
@@ -66,9 +66,7 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Show do
   # hand-made event can be like that), is logged and ignored instead of
   # crashing the page.
   def handle_event(event, _params, socket) do
-    Logger.warning("AdminProductLive.Show: unexpected event #{inspect(event)}")
-
-    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp show_image(socket, index) do

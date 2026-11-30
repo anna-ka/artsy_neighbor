@@ -1,6 +1,8 @@
 defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Admin.AdminArtists
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Artists.Artist
@@ -9,8 +11,6 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   alias ArtsyNeighborWeb.PhotoUploads
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1, back: 1]
-
-  require Logger
 
   @impl true
   def mount(params, _session, socket) do
@@ -136,13 +136,16 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   # The form's fields always come as a map; anything else (only a
   # hand-made event) falls through to the catch-all below.
   def handle_event("save", %{"artist" => artist_params}, socket) when is_map(artist_params) do
-    artist_params = parse_medium_field(artist_params)
+    artist_params = artist_params |> Params.form_fields() |> parse_medium_field()
     save_artist(socket, socket.assigns.live_action, artist_params)
   end
 
   @impl true
   def handle_event("validate", %{"artist" => artist_params}, socket)
       when is_map(artist_params) do
+    # Only values a real form sends (see Params.form_fields/1).
+    artist_params = Params.form_fields(artist_params)
+
     # Store the original medium string before parsing
     original_medium_string = artist_params["medium"]
 
@@ -166,9 +169,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   # crashing the page. (The photo picker's own events never get here:
   # PhotoUploads takes them first.) Logs only the event's name.
   def handle_event(event, _params, socket) do
-    Logger.warning("AdminArtistLive.Form: unexpected event #{inspect(event)}")
-
-    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp reload_existing_images(socket) do

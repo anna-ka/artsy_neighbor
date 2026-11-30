@@ -58,6 +58,39 @@ defmodule ArtsyNeighborWeb.ParamsTest do
     end
   end
 
+  describe "form_fields/1" do
+    test "keeps text and lists of text, without null characters" do
+      fields = %{
+        "title" => "Crow",
+        "medium" => ["Oil", "Ink"],
+        "unique_work" => "true",
+        "details" => "a" <> <<0>> <> "b",
+        "_unused_title" => ""
+      }
+
+      assert Params.form_fields(fields) == %{
+               "title" => "Crow",
+               "medium" => ["Oil", "Ink"],
+               "unique_work" => "true",
+               "details" => "ab",
+               "_unused_title" => ""
+             }
+    end
+
+    test "drops values a real form never sends" do
+      fields = %{
+        "title" => %{"a" => "b"},
+        "medium" => [%{"a" => 1}],
+        "price" => 12,
+        "width" => nil,
+        "length" => [1, 2],
+        "height" => "3"
+      }
+
+      assert Params.form_fields(fields) == %{"height" => "3"}
+    end
+  end
+
   describe "parse_stars/1" do
     test "a whole number from 1 to 5" do
       for stars <- 1..5 do

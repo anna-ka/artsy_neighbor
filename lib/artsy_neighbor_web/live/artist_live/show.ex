@@ -25,6 +25,8 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
   """
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.Products
@@ -345,11 +347,32 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
     {:noreply, socket}
   end
 
+  # A logged-out visitor (current_scope nil) doesn't get the button, but
+  # a hand-made event would otherwise crash the page on the missing user
+  # (audit S-15; the product page does the same).
+  def handle_event("message_artist", _params, %{assigns: %{current_scope: nil}} = socket) do
+    {:noreply, put_flash(socket, :error, "Please log in first.")}
+  end
+
   def handle_event("message_artist", _params, socket) do
     artist_id = socket.assigns.artist.id
     buyer_id = socket.assigns.current_scope.user.id
-    {:ok, conversation} = Conversations.find_or_create_conversation(buyer_id, artist_id)
-    {:noreply, push_navigate(socket, to: ~p"/messages/#{conversation.id}")}
+
+    case Conversations.find_or_create_conversation(buyer_id, artist_id) do
+      {:ok, conversation} ->
+        {:noreply, push_navigate(socket, to: ~p"/messages/#{conversation.id}")}
+
+      {:error, _changeset} ->
+        {:noreply, put_flash(socket, :error, "Something went wrong. Please try again.")}
+    end
+  end
+
+  # Any other event, or one of the above with its value missing (only a
+  # hand-made event can be like that, e.g. a collection chip without an
+  # id), is logged and ignored instead of crashing the page. Logs only
+  # the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   def render(assigns) do

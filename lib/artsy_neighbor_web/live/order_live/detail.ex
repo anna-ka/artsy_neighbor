@@ -3,12 +3,12 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
   # and review status with Edit/Delete actions within the 30-day edit window.
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Reviews
   alias ArtsyNeighborWeb.Params
   import ArtsyNeighborWeb.OrderFormatters
-
-  require Logger
 
   def mount(%{"id" => id}, _session, socket) do
     order = Orders.get_order!(Params.parse_id!(id))
@@ -97,9 +97,7 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
   # hand-made event can be like that), is logged and ignored instead of
   # crashing the page.
   def handle_event(event, _params, socket) do
-    Logger.warning("OrderLive.Detail: unexpected event #{inspect(event)}")
-
-    {:noreply, put_flash(socket, :error, "Something went wrong. Please reload the page.")}
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   def render(assigns) do

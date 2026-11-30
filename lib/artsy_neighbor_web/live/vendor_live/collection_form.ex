@@ -1,11 +1,13 @@
 defmodule ArtsyNeighborWeb.VendorLive.CollectionForm do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Products.ProductCollection
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1, back: 1]
-  import ArtsyNeighborWeb.Params, only: [parse_id: 1]
+  import ArtsyNeighborWeb.Params, only: [parse_id: 1, form_fields: 1]
 
   @impl true
   def mount(params, _session, socket) do
@@ -41,14 +43,23 @@ defmodule ArtsyNeighborWeb.VendorLive.CollectionForm do
   end
 
   @impl true
-  def handle_event("validate", %{"product_collection" => params}, socket) do
-    changeset = Products.change_collection(socket.assigns.collection, params)
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("validate", %{"product_collection" => params}, socket) when is_map(params) do
+    changeset = Products.change_collection(socket.assigns.collection, form_fields(params))
     {:noreply, assign(socket, form: to_form(changeset, action: :validate))}
   end
 
   @impl true
-  def handle_event("save", %{"product_collection" => params}, socket) do
-    save_collection(socket, socket.assigns.live_action, params)
+  def handle_event("save", %{"product_collection" => params}, socket) when is_map(params) do
+    save_collection(socket, socket.assigns.live_action, form_fields(params))
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp save_collection(socket, :new, params) do

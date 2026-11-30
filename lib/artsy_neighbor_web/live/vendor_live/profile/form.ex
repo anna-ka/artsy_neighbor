@@ -1,13 +1,15 @@
 defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Artists.Artist
   alias ArtsyNeighborWeb.PhotoUploads
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1, back: 1]
 
-  import ArtsyNeighborWeb.Params, only: [parse_id: 1, parse_back_link: 1]
+  import ArtsyNeighborWeb.Params, only: [parse_id: 1, parse_back_link: 1, form_fields: 1]
 
   @impl true
   def mount(params, _session, socket) do
@@ -219,16 +221,28 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
     save_and_advance(socket)
   end
 
+  # The last step has no fields of its own, so "artist" may be missing
+  # (then there is nothing to change). When it is there, it must be a
+  # map; anything else only comes from a hand-made event.
   def handle_event("save", params, socket) do
-    artist_params = params |> Map.get("artist", %{}) |> parse_medium_field()
+    case Map.get(params, "artist", %{}) do
+      artist_params when is_map(artist_params) ->
+        # A profile photo isn't required to save: the profile just can't
+        # be made public (activated) without one — see
+        # Artists.update_artist/2.
+        save_artist(socket, artist_params |> form_fields() |> parse_medium_field())
 
-    # A profile photo isn't required to save: the profile just can't be
-    # made public (activated) without one — see Artists.update_artist/2.
-    save_artist(socket, artist_params)
+      _not_a_map ->
+        UnexpectedEvent.reply(socket, __MODULE__, "save")
+    end
   end
 
   @impl true
-  def handle_event("validate", %{"artist" => artist_params}, socket) do
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("validate", %{"artist" => artist_params}, socket)
+      when is_map(artist_params) do
+    artist_params = form_fields(artist_params)
     original_medium_string = artist_params["medium"]
     artist_params = parse_medium_field(artist_params)
 
@@ -249,6 +263,13 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
       end
 
     {:noreply, assign(socket, :form, to_form(changeset, action: :validate))}
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp reload_existing_images(socket) do

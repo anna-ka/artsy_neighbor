@@ -1,6 +1,8 @@
 defmodule ArtsyNeighborWeb.AdminProductLive.Form do
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Admin.AdminProducts
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Products.Product
@@ -9,7 +11,7 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
   alias ArtsyNeighborWeb.PhotoUploads
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1, back: 1]
-  import ArtsyNeighborWeb.Params, only: [parse_id: 1]
+  import ArtsyNeighborWeb.Params, only: [parse_id: 1, parse_id!: 1, form_fields: 1]
 
   # A refusal from Products or AdminProducts: on this page it can only
   # mean someone who isn't an admin got in.
@@ -31,7 +33,9 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
   def handle_params(_params, _uri, socket), do: {:noreply, socket}
 
   defp apply_action(socket, :edit, %{"id" => id}) do
-    product = Products.get_product_with_associations!(id)
+    # An id that can't be real (not a number, or too big for the
+    # database) gives the "not found" page, as a missing work does.
+    product = Products.get_product_with_associations!(parse_id!(id))
 
     socket
     |> assign(:page_title, "Edit Product")
@@ -84,11 +88,24 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
   end
 
   @impl true
-  def handle_event("artist_changed", %{"product" => %{"artist_id" => artist_id}}, socket) do
+  # The artist select has its own phx-change, which sends the whole form:
+  # everything typed so far is kept, with the new artist. Their
+  # collections replace the old artist's, so the collection chosen
+  # before isn't kept. Fields that aren't a map (only a hand-made event)
+  # fall through to the catch-all below.
+  def handle_event("artist_changed", %{"product" => product_params}, socket)
+      when is_map(product_params) do
     # nil for "no artist chosen" ("") and for anything that isn't an id.
-    artist_id = parse_id(artist_id)
+    artist_id = parse_id(product_params["artist_id"])
     collections = collections_for(artist_id)
-    changeset = AdminProducts.change_product(socket.assigns.product, %{"artist_id" => artist_id})
+
+    fields =
+      product_params
+      |> form_fields()
+      |> Map.put("artist_id", artist_id)
+      |> Map.delete("collection_id")
+
+    changeset = AdminProducts.change_product(socket.assigns.product, fields)
 
     {:noreply,
      socket
@@ -97,8 +114,11 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
   end
 
   @impl true
-  def handle_event("validate", %{"product" => product_params}, socket) do
-    changeset = AdminProducts.change_product(socket.assigns.product, product_params)
+  # The form's fields always come as a map; anything else (only a
+  # hand-made event) falls through to the catch-all below.
+  def handle_event("validate", %{"product" => product_params}, socket)
+      when is_map(product_params) do
+    changeset = AdminProducts.change_product(socket.assigns.product, form_fields(product_params))
     {:noreply, assign(socket, form: to_form(changeset, action: :validate))}
   end
 
@@ -108,8 +128,9 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
     {:noreply, socket}
   end
 
-  def handle_event("save", %{"product" => product_params}, socket) do
-    save_product(socket, socket.assigns.live_action, product_params)
+  def handle_event("save", %{"product" => product_params}, socket)
+      when is_map(product_params) do
+    save_product(socket, socket.assigns.live_action, form_fields(product_params))
   end
 
   @impl true
@@ -195,6 +216,13 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
     else
       {:noreply, socket}
     end
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp reload_existing_images(socket) do

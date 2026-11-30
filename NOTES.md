@@ -396,7 +396,8 @@ which is mechanical and done once, up front.
             buttons now act on the current order).
           - With audit S-15: other public pages' handlers that assume
             a logged-in user (only the product page's two buttons
-            were fixed).
+            were fixed). *DONE* 2026-11-30: the artist page's "Send
+            message" too (with the forms below).
           S-2 (an artist profile's owner could be set from the
           browser): *DONE* 2026-11-23. The vendor changesets no longer
           take `user_id`, `onboarding_step` or `onboarding_complete`;
@@ -692,10 +693,44 @@ which is mechanical and done once, up front.
           the doc promised more than the check did, a refused
           `return_to` left its label in the tab links, and four pages
           repeated the two checks (now `parse_back_link/1`).
-          NEXT: as its own commit, the
-          forms above that crash on fields that aren't a map (also:
-          the Shop tab's `choose_collection` without an `id` has no
-          catch-all clause). Then C-6 + C-7: `with_locked_order` like Products'
+          Forms that crashed on fields that weren't a map: *DONE*
+          2026-11-30. The vendor product, profile and collection
+          forms, the admin product and category forms, registration,
+          log-in ("email me a link"), settings, the confirmation page
+          and the conversation page's message box and pick-up form
+          check that their fields are a map (`when is_map`), and each
+          page has a catch-all `handle_event` (also the artist page,
+          e.g. a collection chip without an id). Every catch-all, old
+          and new, now goes through `ArtsyNeighborWeb.UnexpectedEvent`
+          (`reply/3`): "Something went wrong", and one log line with
+          the page and the event's name, cut to 100 letters (the name
+          comes from the browser too). Also found: a map *inside* a
+          field (`"title" => %{...}`) crashed the page when the form
+          put it back into its box, and a null character in saved
+          text made Postgres refuse the save (a crash). New
+          `Params.form_fields/1` keeps only text or lists of text and
+          takes null characters out; all the forms above and the
+          admin artist form run their fields through it. The profile
+          form's last step has no fields, so a save without
+          `"artist"` is still the real one. Test
+          `forged_form_fields_test.exs`. From its code review (fixed
+          in the same commit): log-in, settings, confirmation and the
+          conversation page were added above; the artist page's "Send
+          message" crashed for a logged-out visitor (S-15); choosing
+          an artist on the admin product form threw away what was
+          typed; the admin product edit page's id now goes through
+          `parse_id!` (404); catch-alls logged event names of any
+          length.
+          Still open (null characters only): text people type that
+          doesn't go through `form_fields/1`: messages
+          (`ConversationLive.Show` "post_msg"), the three review steps
+          (`Params.parse_text/1`) and the report reason
+          (`FlagLive.New`). A general fix could take null characters
+          out in the changesets (one shared helper, and a guard test
+          over every schema like `text_lengths_test.exs`). Her
+          decision 2026-11-30: do this as its own commit before C-6 +
+          C-7.
+          NEXT: the null characters above, then C-6 + C-7: `with_locked_order` like Products'
           `with_locked_product`, deciding from the locked row,
           announcing after the commit; `complete_pickup` takes the
           total the buyer saw and refuses if it changed. Left for

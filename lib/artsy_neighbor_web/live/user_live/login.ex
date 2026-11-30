@@ -2,6 +2,9 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighbor.Accounts
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
+  import ArtsyNeighborWeb.Params, only: [form_fields: 1]
 
   @impl true
   def render(assigns) do
@@ -108,7 +111,28 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
     {:noreply, assign(socket, :trigger_submit, true)}
   end
 
-  def handle_event("submit_magic", %{"user" => %{"email" => email}}, socket) do
+  # The form's fields always come as a map, with the email as text;
+  # anything else (only a hand-made event) gets "Something went wrong".
+  # Null characters are taken out (see Params.form_fields/1): Postgres
+  # refuses them, and looking the email up would crash.
+  def handle_event("submit_magic", %{"user" => user_params}, socket) when is_map(user_params) do
+    case form_fields(user_params) do
+      %{"email" => email} when is_binary(email) ->
+        send_login_link(socket, email)
+
+      _no_email ->
+        UnexpectedEvent.reply(socket, __MODULE__, "submit_magic")
+    end
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
+  end
+
+  defp send_login_link(socket, email) do
     if user = Accounts.get_user_by_email(email) do
       Accounts.deliver_login_instructions(
         user,
