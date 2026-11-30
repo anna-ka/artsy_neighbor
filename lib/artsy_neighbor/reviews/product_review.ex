@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Reviews.ProductReview do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "product_reviews" do
     field :stars, :integer
     field :body, :string
@@ -19,6 +21,7 @@ defmodule ArtsyNeighbor.Reviews.ProductReview do
   def changeset(review, attrs) do
     review
     |> cast(attrs, [:stars, :body, :order_id, :product_id, :reviewer_id, :submitted_at])
+    |> TypedText.remove_null_characters()
     |> validate_required([:stars, :order_id, :product_id, :reviewer_id])
     |> validate_inclusion(:stars, 1..5, message: "must be between 1 and 5")
     |> validate_length(:body, max: 500)

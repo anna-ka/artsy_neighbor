@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Accounts.User do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "users" do
     field :email, :string
     field :username, :string
@@ -47,6 +49,7 @@ defmodule ArtsyNeighbor.Accounts.User do
   def registration_changeset(user, attrs, opts \\ []) do
     user
     |> cast(attrs, [:email, :username])
+    |> TypedText.remove_null_characters()
     |> validate_email(opts)
     |> validate_username(opts)
   end
@@ -65,6 +68,7 @@ defmodule ArtsyNeighbor.Accounts.User do
   def email_changeset(user, attrs, opts \\ []) do
     user
     |> cast(attrs, [:email])
+    |> TypedText.remove_null_characters()
     |> validate_email(opts)
   end
 

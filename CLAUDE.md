@@ -156,6 +156,13 @@ doesn't cost real efficiency.
   "all statuses" query without an explicit admin-only function name
   (`list_<entity>_all_status/0`). Contexts with a status field also expose a
   composable `with_status(query, status)` filter (`nil` = no filter).
+- Every changeset that takes text people type calls
+  `ArtsyNeighbor.TypedText.remove_null_characters/1` right after `cast`
+  (Postgres refuses null characters). A changeset for a form also has a
+  length limit for each text field. `typed_text_test.exs` checks both, so
+  a new changeset for a form needs a line in its `changesets/0`. (Text
+  the server builds from typed fields, like a pick-up event's body, only
+  removes null characters: its parts already have limits.)
 - Back navigation uses `return_to` + `return_label` query params rather than
   browser history. Pages read them only through
   `ArtsyNeighborWeb.Params.parse_back_link/1` (a path on this site, and a

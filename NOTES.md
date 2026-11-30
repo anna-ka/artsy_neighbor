@@ -619,7 +619,7 @@ which is mechanical and done once, up front.
           text column: the form fills them from the vendor's saved
           note, which allows 500, so a long note crashed Send); at
           most 99 of one work in an order, and a total too large for
-          the column is refused. Test `text_lengths_test.exs` puts
+          the column is refused. Test `text_lengths_test.exs` (now `typed_text_test.exs`) puts
           too-long text into every text field of every form's
           changeset, so a new field is checked too; and emoji (one
           letter, several code points) into every short-text field,
@@ -721,16 +721,32 @@ which is mechanical and done once, up front.
           typed; the admin product edit page's id now goes through
           `parse_id!` (404); catch-alls logged event names of any
           length.
-          Still open (null characters only): text people type that
-          doesn't go through `form_fields/1`: messages
-          (`ConversationLive.Show` "post_msg"), the three review steps
-          (`Params.parse_text/1`) and the report reason
-          (`FlagLive.New`). A general fix could take null characters
-          out in the changesets (one shared helper, and a guard test
-          over every schema like `text_lengths_test.exs`). Her
-          decision 2026-11-30: do this as its own commit before C-6 +
-          C-7.
-          NEXT: the null characters above, then C-6 + C-7: `with_locked_order` like Products'
+          Null characters in the rest of what people type: *DONE*
+          2026-11-30 (her decision: before C-6 + C-7). New
+          `ArtsyNeighbor.TypedText.remove_null_characters/1`, called
+          right after `cast` in every changeset that takes typed text
+          (the 16 in C-4's list, `User.email_changeset` added, and
+          `ConversationEvent.status_change_changeset`, whose pick-up
+          body holds what the vendor typed): plain text, lists of
+          texts and maps of texts lose their null characters, with no
+          error (only a hand-made event sends them). So messages,
+          reviews and the report reason now save. C-4's test is now
+          `typed_text_test.exs`: the same list of changesets, and a
+          null character in every text field of each. A new changeset
+          for a form needs a line there and the call after `cast`.
+          `Params.form_fields/1` still takes them out too (it also
+          protects lookups that aren't saves, like the log-in email).
+          From its code review (fixed in the same commit): text left
+          with only null characters becomes nil, as an empty box does
+          (it was saved as "", and an empty optional link was refused
+          as a bad link); a map's keys are cleaned too; only fields
+          whose type is text are touched (raw bytes keep their zero
+          bytes); the CLAUDE.md rule no longer asks a length limit of
+          server-built text like the pick-up event's body (its parts
+          have limits). Checked, already fine: an address of only a
+          null character gets "Pick-up address is required." (the
+          page's `form_fields/1` runs before that check).
+          NEXT: C-6 + C-7: `with_locked_order` like Products'
           `with_locked_product`, deciding from the locked row,
           announcing after the commit; `complete_pickup` takes the
           total the buyer saw and refuses if it changed. Left for

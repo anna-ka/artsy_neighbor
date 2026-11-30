@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Orders.Order do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "orders" do
     field :status, Ecto.Enum,
       values: [:requested, :confirmed, :completed, :cancelled, :refunded],
@@ -89,6 +91,7 @@ defmodule ArtsyNeighbor.Orders.Order do
       :vendor_email,
       :artist_name
     ])
+    |> TypedText.remove_null_characters()
     |> validate_required([:status, :delivery_method, :conversation_id, :buyer_id, :artist_id])
     |> validate_max_lengths()
     |> validate_number(:subtotal, less_than: @max_amount, message: "is too large")

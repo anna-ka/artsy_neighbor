@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Categories.Category do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "categories" do
     field :name, :string
     field :description, :string
@@ -21,6 +23,7 @@ defmodule ArtsyNeighbor.Categories.Category do
   def changeset(category, attrs) do
     category
     |> cast(attrs, [:name, :description, :main_img, :slug])
+    |> TypedText.remove_null_characters()
     |> validate_required([:name, :description, :slug])
     # In code points, as Postgres counts the varchar columns: one emoji
     # can be several.

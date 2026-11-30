@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Reviews.Flag do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   @valid_subject_types ~w(vendor buyer product vendor_review_of buyer_review_of product_review_of)
 
   schema "flags" do
@@ -20,6 +22,7 @@ defmodule ArtsyNeighbor.Reviews.Flag do
   def changeset(flag, attrs) do
     flag
     |> cast(attrs, [:subject_type, :subject_id, :reason, :reporter_id])
+    |> TypedText.remove_null_characters()
     |> validate_required([:subject_type, :subject_id, :reason, :reporter_id])
     |> validate_inclusion(:subject_type, @valid_subject_types,
       message: "must be one of: #{Enum.join(@valid_subject_types, ", ")}"

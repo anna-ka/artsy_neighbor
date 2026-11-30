@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Conversations.ConversationEvent do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "conversation_events" do
     # field :actor_type, :string
     field :actor_type, Ecto.Enum, values: [:buyer, :vendor, :system]
@@ -29,6 +31,7 @@ defmodule ArtsyNeighbor.Conversations.ConversationEvent do
   def message_changeset(event, attrs) do
     event
     |> cast(attrs, [:actor_type, :body, :conversation_id, :actor_id])
+    |> TypedText.remove_null_characters()
     |> validate_required([:actor_type, :body, :conversation_id])
     |> validate_length(:body, min: 1, max: 2000)
   end
@@ -44,6 +47,11 @@ defmodule ArtsyNeighbor.Conversations.ConversationEvent do
       :order_id,
       :actor_id
     ])
+    # The server writes these, but a pick-up's body holds the address
+    # and instructions the vendor typed (Orders.schedule_pickup/3). No
+    # length limit of its own: those parts already have one (address
+    # 255, instructions 500, date and time 100, in Order.changeset/2).
+    |> TypedText.remove_null_characters()
     |> validate_required([:actor_type, :to_status, :conversation_id])
   end
 

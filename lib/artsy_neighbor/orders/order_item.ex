@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Orders.OrderItem do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "order_items" do
     field :quantity, :integer
     field :unit_price, :decimal
@@ -39,6 +41,7 @@ defmodule ArtsyNeighbor.Orders.OrderItem do
       :return_policy_snapshot,
       :selected_options
     ])
+    |> TypedText.remove_null_characters()
     |> validate_required([:order_id, :product_id, :quantity, :unit_price, :product_title])
     |> validate_number(:quantity, greater_than: 0)
   end

@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Artists.Artist do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "artists" do
     field :nickname, :string
     field :first_name, :string
@@ -118,6 +120,7 @@ defmodule ArtsyNeighbor.Artists.Artist do
       :announcement,
       :announcement_active
     ])
+    |> TypedText.remove_null_characters()
     |> validate_required([
       :nickname,
       :first_name,
@@ -171,6 +174,7 @@ defmodule ArtsyNeighbor.Artists.Artist do
       :announcement,
       :announcement_active
     ])
+    |> TypedText.remove_null_characters()
     |> validate_required([
       :nickname,
       :email,
@@ -261,6 +265,7 @@ defmodule ArtsyNeighbor.Artists.Artist do
   def pickup_defaults_changeset(artist, attrs) do
     artist
     |> cast(attrs, [:default_pickup_address, :delivery_info])
+    |> TypedText.remove_null_characters()
     |> validate_max_lengths()
     # The saved pick-up note (delivery_info["pickup"]) is at most 500
     # characters, as in the profile form. Not the check that every note

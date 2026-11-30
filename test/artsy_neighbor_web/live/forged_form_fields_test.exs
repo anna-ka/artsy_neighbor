@@ -407,6 +407,15 @@ defmodule ArtsyNeighborWeb.ForgedFormFieldsTest do
         })
 
       assert html =~ "Pick-up address is required."
+
+      # An address of only a null character is no address either: the
+      # page takes it out (Params.form_fields/1) before checking.
+      html =
+        render_hook(view, "submit_schedule", %{
+          "schedule" => %{"order_id" => "#{order.id}", "address" => <<0>>}
+        })
+
+      assert html =~ "Pick-up address is required."
       assert Orders.get_order!(order.id).pickup_scheduled_at == nil
     end
   end

@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Products.ProductCollection do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "product_collections" do
     field :name, :string
     field :position, :integer
@@ -28,6 +30,7 @@ defmodule ArtsyNeighbor.Products.ProductCollection do
   def changeset(collection, attrs) do
     collection
     |> cast(attrs, [:name])
+    |> TypedText.remove_null_characters()
     |> validate_required([:name, :position, :artist_id])
     # In code points, as Postgres counts the varchar column: one emoji
     # can be several.

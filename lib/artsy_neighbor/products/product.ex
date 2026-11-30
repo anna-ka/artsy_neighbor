@@ -2,6 +2,8 @@ defmodule ArtsyNeighbor.Products.Product do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ArtsyNeighbor.TypedText
+
   schema "products" do
     field :title, :string
     field :descr, :string
@@ -89,6 +91,7 @@ defmodule ArtsyNeighbor.Products.Product do
       # restore_product/2 and delete_product_image/2, which apply the
       # rules (see status_changeset/2).
     ])
+    |> TypedText.remove_null_characters()
     |> validate_required([:title, :descr, :details, :price, :artist_id, :category_id])
     # The title column holds at most 255 characters. Counted in code
     # points, as Postgres counts: one emoji like a family or a flag is a

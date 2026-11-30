@@ -1,7 +1,10 @@
-defmodule ArtsyNeighbor.TextLengthsTest do
+defmodule ArtsyNeighbor.TypedTextTest do
   @moduledoc """
-  Too-long text must be refused by the changeset, with an error on the
-  form, never reach the database (audit C-4).
+  Text people type, as every changeset that takes it must handle it.
+  (Called text_lengths_test.exs until null characters were added.)
+
+  **Lengths (audit C-4).** Too-long text must be refused by the
+  changeset, with an error on the form, never reach the database.
 
   Most text columns hold at most 255 characters: a longer value made
   the save raise `Postgrex.Error`, so the page crashed and the person
@@ -13,6 +16,13 @@ defmodule ArtsyNeighbor.TextLengthsTest do
   expects an error on each field the changeset takes. A text field
   added later is checked the same way without changing this test. A
   new changeset for a form needs a line in `changesets/0`.
+
+  **Null characters (2026-11-30).** Postgres refuses the null character
+  in text, so saving text with one raised `Postgrex.Error` and the page
+  crashed. A keyboard can't type it, but a hand-made event can send it.
+  Every changeset takes it out (`ArtsyNeighbor.TypedText`); the null
+  character test goes through the same list and puts one into every
+  text field (plain text, lists of texts and maps of texts).
   """
 
   use ArtsyNeighbor.DataCase, async: true
@@ -54,6 +64,8 @@ defmodule ArtsyNeighbor.TextLengthsTest do
       {"Category.changeset", fn attrs -> Category.changeset(%Category{}, attrs) end, []},
       {"User.registration_changeset",
        fn attrs -> User.registration_changeset(%User{}, attrs, validate_unique: false) end, []},
+      {"User.email_changeset",
+       fn attrs -> User.email_changeset(%User{}, attrs, validate_unique: false) end, []},
       # The buyer's and vendor's emails and the artist's name are copied
       # from the user and the profile, which have their own limits; the
       # token is made by the server.
@@ -72,6 +84,78 @@ defmodule ArtsyNeighbor.TextLengthsTest do
       {"ConversationEvent.message_changeset",
        fn attrs -> ConversationEvent.message_changeset(%ConversationEvent{}, attrs) end, []}
     ]
+  end
+
+  # Changesets the server fills, so not in changesets/0, but with text
+  # people typed inside: a pick-up's event body holds the address and
+  # instructions the vendor typed. Checked for null characters only.
+  defp server_changesets_with_typed_text do
+    [
+      {"ConversationEvent.status_change_changeset",
+       fn attrs ->
+         ConversationEvent.status_change_changeset(%ConversationEvent{}, attrs)
+       end, []}
+    ]
+  end
+
+  test "every text field people type loses its null characters" do
+    for {name, make_changeset, _filled_by_server} <-
+          changesets() ++ server_changesets_with_typed_text() do
+      struct = make_changeset.(%{}).data
+      changeset = make_changeset.(null_character_attrs(struct))
+
+      fields =
+        Enum.filter(typed_fields(struct), fn field -> Map.has_key?(changeset.changes, field) end)
+
+      # Each changeset takes at least one of them, so the test can't pass
+      # by checking nothing.
+      assert fields != [], "#{name} took none of the text fields"
+
+      for field <- fields do
+        assert changeset.changes[field] == without_null(null_character_value(struct, field)),
+               "#{name} keeps a null character in #{inspect(field)}"
+      end
+    end
+  end
+
+  # "a\0b" in every text field: in a list for a list of texts, as a
+  # value for a map of texts.
+  defp null_character_attrs(struct) do
+    for field <- typed_fields(struct), into: %{} do
+      {field, null_character_value(struct, field)}
+    end
+  end
+
+  defp null_character_value(struct, field) do
+    text = "a" <> <<0>> <> "b"
+
+    case struct.__struct__.__schema__(:type, field) do
+      :string -> text
+      {:array, :string} -> [text]
+      :map -> %{"pickup" => text}
+    end
+  end
+
+  # The same value as expected after the changeset: "ab".
+  defp without_null(text) when is_binary(text), do: String.replace(text, <<0>>, "")
+
+  defp without_null(list) when is_list(list),
+    do: Enum.map(list, fn item -> without_null(item) end)
+
+  defp without_null(map) when is_map(map) do
+    Map.new(map, fn {key, value} -> {key, without_null(value)} end)
+  end
+
+  # The text fields and the maps of texts (like delivery_info).
+  defp typed_fields(struct) do
+    schema = struct.__struct__
+
+    maps =
+      Enum.filter(schema.__schema__(:fields), fn field ->
+        schema.__schema__(:type, field) == :map
+      end)
+
+    text_fields(struct) ++ maps
   end
 
   test "every text field people type refuses text that is too long" do
@@ -218,6 +302,110 @@ defmodule ArtsyNeighbor.TextLengthsTest do
         Order.changeset(%Order{}, %{subtotal: "99999999.99", total: "100000000.00"})
 
       assert "is too large" in errors_on(changeset).total
+    end
+  end
+
+  describe "remove_null_characters/1" do
+    alias ArtsyNeighbor.TypedText
+
+    test "text that is only null characters (or spaces) becomes nil, as an empty box does" do
+      for only_null <- [<<0>>, <<0, 0>>, " " <> <<0>> <> " "] do
+        changeset = VendorReview.changeset(%VendorReview{}, %{body: only_null})
+        assert Ecto.Changeset.get_field(changeset, :body) == nil
+      end
+    end
+
+    test "an optional link left with only a null character isn't refused as a bad link" do
+      changeset = Artist.registration_changeset(%Artist{}, %{homepage: <<0>>})
+      refute Keyword.has_key?(changeset.errors, :homepage)
+      assert Ecto.Changeset.get_field(changeset, :homepage) == nil
+    end
+
+    test "a required field left with only a null character is blank" do
+      changeset = Flag.changeset(%Flag{}, %{reason: <<0>>})
+      assert "can't be blank" in errors_on(changeset).reason
+    end
+
+    test "a map's keys lose their null characters too" do
+      changeset =
+        Artist.pickup_defaults_changeset(%Artist{}, %{
+          delivery_info: %{("pick" <> <<0>> <> "up") => "Side door"}
+        })
+
+      assert Ecto.Changeset.get_change(changeset, :delivery_info) == %{"pickup" => "Side door"}
+    end
+
+    test "only fields whose type is text are changed" do
+      # A field of raw bytes keeps its zero bytes; a text field next to
+      # it loses them.
+      types = %{name: :string, digest: :binary}
+      bytes = <<1, 0, 2>>
+
+      changeset =
+        {%{}, types}
+        |> Ecto.Changeset.cast(%{name: "a" <> <<0>> <> "b", digest: bytes}, [:name, :digest])
+        |> TypedText.remove_null_characters()
+
+      assert changeset.changes == %{name: "ab", digest: bytes}
+    end
+  end
+
+  # The places that didn't go through Params.form_fields/1 before (the
+  # pages' forms already took null characters out): a message, a review
+  # and a report reason. Each used to make the save crash.
+  describe "saving text with a null character" do
+    import ArtsyNeighbor.AccountsFixtures, only: [user_fixture: 0]
+    import ArtsyNeighbor.ArtistsFixtures, only: [artist_fixture: 0]
+    import ArtsyNeighbor.OrdersFixtures, only: [order_fixture: 1, complete_order: 2]
+
+    alias ArtsyNeighbor.Conversations
+    alias ArtsyNeighbor.Reviews
+
+    @with_null "Thank" <> <<0>> <> " you"
+
+    test "a message" do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      {:ok, conversation} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+      # As the conversation page has it: with its artist.
+      conversation = Repo.preload(conversation, :artist)
+
+      assert {:ok, event} =
+               Conversations.create_message_event(conversation, buyer.id, :buyer, @with_null)
+
+      assert Repo.get!(ConversationEvent, event.id).body == "Thank you"
+    end
+
+    test "a review" do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+
+      assert {:ok, review} =
+               Reviews.create_vendor_review(%{
+                 order_id: order.id,
+                 reviewer_id: buyer.id,
+                 artist_id: artist.id,
+                 stars: 5,
+                 body: @with_null
+               })
+
+      assert Repo.get!(VendorReview, review.id).body == "Thank you"
+    end
+
+    test "a report's reason" do
+      reporter = user_fixture()
+      artist = artist_fixture()
+
+      assert {:ok, flag} =
+               Reviews.create_flag(%{
+                 subject_type: "vendor",
+                 subject_id: artist.id,
+                 reason: "Never" <> <<0>> <> " showed up for the pick-up.",
+                 reporter_id: reporter.id
+               })
+
+      assert Repo.get!(Flag, flag.id).reason == "Never showed up for the pick-up."
     end
   end
 end
