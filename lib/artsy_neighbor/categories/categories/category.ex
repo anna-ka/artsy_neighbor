@@ -22,9 +22,14 @@ defmodule ArtsyNeighbor.Categories.Category do
     category
     |> cast(attrs, [:name, :description, :main_img, :slug])
     |> validate_required([:name, :description, :slug])
-    |> validate_length(:name, min: 1, max: 100)
+    # In code points, as Postgres counts the varchar columns: one emoji
+    # can be several.
+    |> validate_length(:name, min: 1, max: 100, count: :codepoints)
     |> validate_length(:description, min: 10, max: 1000)
     |> validate_length(:slug, min: 1, max: 50)
+    # Set by the server (the stored photo's key), but the column holds at
+    # most 255 characters.
+    |> validate_length(:main_img, max: 255, count: :codepoints)
     |> validate_format(:slug, ~r/^[a-z0-9]+(?:-[a-z0-9]+)*$/,
       message:
         "A slug can only contain lowercase letters, numbers, and hyphens (no leading/trailing/consecutive hyphens)"

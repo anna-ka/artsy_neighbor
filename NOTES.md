@@ -603,8 +603,50 @@ which is mechanical and done once, up front.
           profile forms, the admin product and category forms,
           registration. Fix with C-5: an `is_map` guard on each, plus
           a catch-all `handle_event`.
-          NEXT: audit step 5, C-4 to C-6 (crashes from ordinary input:
-          long text, odd query strings, stale order data).
+          Audit step 5, agreed 2026-11-27: C-4, then C-5, then C-6
+          (with C-7 folded in), one commit each.
+          C-4 (too-long text crashed the save): *DONE* 2026-11-27.
+          Every text field people type now has a limit in its
+          changeset, and the form boxes have the same `maxlength`
+          (each schema's `max_length/1`, so the two can't drift).
+          Limits: names 200, street 200, apt 100, email 160, links
+          255, announcement 254 (was 100; her choice, it fits the
+          column), each medium 50 and at most 20 of them; product
+          details 4,000, materials 500, price at most $50,000 (her
+          choice), width/length/height at most 10,000; pick-up
+          address 255, date and time 100, instructions 500 (now a
+          text column: the form fills them from the vendor's saved
+          note, which allows 500, so a long note crashed Send); at
+          most 99 of one work in an order, and a total too large for
+          the column is refused. Test `text_lengths_test.exs` puts
+          too-long text into every text field of every form's
+          changeset, so a new field is checked too; and emoji (one
+          letter, several code points) into every short-text field,
+          since Postgres counts code points: the limits on those
+          count code points too. Dev data was within all limits;
+          existing rows over a limit (none known) would only get an
+          error on their next save, and an order item already over
+          99 can still go down (the limit is checked only where a
+          quantity goes up).
+          From its code review (fixed in the same commit): the code
+          points above; an order over 99 of one work was stuck; the
+          product page's "Request to buy" had no message for the
+          limit; the Schedule Pick-up form saved the default
+          pick-up info before the order had accepted it, and
+          without the 500 check on the note; the mediums box had no
+          `maxlength`.
+          NEXT: C-5. Ignore what can't be used in `?category_id=`,
+          `?collection_id=`, `?sort_by=` (drop the unused
+          "collection" sort), non-text `?search=` / `?q_name=`, and
+          strip null characters from searches (`?search=%00` crashes
+          the works page: Postgres refuses them). Then, as its own
+          commit, the forms above that crash on fields that aren't a
+          map. Then C-6 + C-7: `with_locked_order` like Products'
+          `with_locked_product`, deciding from the locked row,
+          announcing after the commit; `complete_pickup` takes the
+          total the buyer saw and refuses if it changed. Left for
+          later (closer to C-12): "Request to buy" pressed twice at
+          once can make two orders.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`

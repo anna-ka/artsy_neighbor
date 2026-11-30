@@ -1081,6 +1081,92 @@ defmodule ArtsyNeighbor.OrdersTest do
     }
   end
 
+  # Audit C-4: values the database can't hold used to crash the save.
+  describe "limits" do
+    test "an order can hold at most 99 of one work" do
+      assert %{order: order, product: product} = new_order(quantity: 99)
+      item = sole_item(order)
+
+      assert Orders.increment_order_item(scope_for(order, :buyer), order, item.id) ==
+               {:error, :quantity_limit}
+
+      assert Orders.add_item_to_order(scope_for(order, :vendor), order, product) ==
+               {:error, :quantity_limit}
+
+      assert sole_item(order).quantity == 99
+    end
+
+    test "an item saved with more than 99 before the limit can still go down" do
+      %{order: order} = new_order(quantity: 1)
+      item = sole_item(order)
+      # As if saved before 2026-11-27, when there was no limit.
+      Repo.update_all(
+        from(i in ArtsyNeighbor.Orders.OrderItem, where: i.id == ^item.id),
+        set: [quantity: 150]
+      )
+
+      assert {:ok, updated} =
+               Orders.remove_order_item(scope_for(order, :buyer), order, item.id)
+
+      assert sole_item(updated).quantity == 149
+
+      assert Orders.increment_order_item(scope_for(order, :buyer), updated, sole_item(updated).id) ==
+               {:error, :quantity_limit}
+    end
+
+    test "an order can't start with more than 99 of one work" do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      product = product_fixture(artist_id: artist.id)
+      {:ok, conversation} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+
+      assert Orders.create_order(Scope.for_user(buyer), conversation, [
+               %{product: product, quantity: 100}
+             ]) == {:error, :invalid_quantity}
+    end
+
+    test "pick-up instructions may be up to 500 characters" do
+      # The column held only 255 until 2026-11-27, and the form fills the
+      # instructions from the vendor's saved note, which may be 500.
+      confirmed = confirm!(new_order().order)
+      long_instructions = String.duplicate("x", 500)
+
+      updated = schedule!(confirmed, %{instructions: long_instructions})
+      assert updated.pickup_instructions == long_instructions
+    end
+
+    test "too-long pick-up details give an error, and nothing is saved" do
+      confirmed = confirm!(new_order().order)
+
+      for {key, field, length} <- [
+            {:instructions, :pickup_instructions, 501},
+            {:address, :pickup_address, 256},
+            {:date, :pickup_date, 101},
+            {:time, :pickup_time, 101}
+          ] do
+        details =
+          Map.put(
+            %{
+              date: "",
+              time: "",
+              address: "123 Main St",
+              instructions: "",
+              completion_url: "http://localhost/complete"
+            },
+            key,
+            String.duplicate("x", length)
+          )
+
+        assert {:error, %Ecto.Changeset{} = changeset} =
+                 Orders.schedule_pickup(scope_for(confirmed, :vendor), confirmed, details)
+
+        assert Keyword.has_key?(changeset.errors, field)
+      end
+
+      assert Orders.get_order!(confirmed.id).pickup_scheduled_at == nil
+    end
+  end
+
   describe "who may act" do
     test "someone with no part in the order is refused everything, and nothing changes" do
       %{order: order, artist: artist} = scheduled_order()

@@ -32,6 +32,36 @@ defmodule ArtsyNeighbor.Products.Product do
     timestamps(type: :utc_datetime)
   end
 
+  # The longest each text field may be, in characters (audit C-4: the
+  # title column holds at most 255, and a longer value would crash the
+  # save; the others keep a work's page from becoming very long). The
+  # product forms use these for `maxlength` (max_length/1).
+  @max_lengths %{
+    title: 100,
+    descr: 2000,
+    details: 4000,
+    materials: 500
+  }
+
+  # The highest price a work may have, in dollars (decided 2026-11-27),
+  # and the same written for people. The column itself would take up to
+  # 99,999,999.99; above that the save crashed.
+  @max_price 50_000
+  @max_price_text "$50,000"
+
+  # The largest width, length or height, in the work's units (cm or in).
+  # Only so that a number like 1e1000 isn't saved as it is.
+  @max_dimension 10_000
+
+  @doc """
+  The longest the text field `field` may be, in characters. For the
+  forms' `maxlength`.
+  """
+  def max_length(field), do: Map.fetch!(@max_lengths, field)
+
+  @doc "The highest price a work may have, in dollars."
+  def max_price, do: @max_price
+
   @doc false
   def changeset(product, attrs) do
     product
@@ -60,23 +90,42 @@ defmodule ArtsyNeighbor.Products.Product do
       # rules (see status_changeset/2).
     ])
     |> validate_required([:title, :descr, :details, :price, :artist_id, :category_id])
+    # The title column holds at most 255 characters. Counted in code
+    # points, as Postgres counts: one emoji like a family or a flag is a
+    # single letter on screen but several code points.
     |> validate_length(:title,
       min: 3,
-      max: 100,
+      max: @max_lengths.title,
+      count: :codepoints,
       min_message: "Title must be at least 3 characters long.",
-      max_message: "Title must be at most 100 characters long."
+      max_message: "Title must be at most #{@max_lengths.title} characters long."
     )
     |> validate_length(:descr,
       min: 10,
-      max: 2000,
+      max: @max_lengths.descr,
       min_message: "Description must be at least 10 characters long.",
-      max_message: "Description must be at most 2000 characters long."
+      max_message: "Description must be at most #{@max_lengths.descr} characters long."
     )
+    |> validate_length(:details, max: @max_lengths.details)
+    |> validate_length(:materials, max: @max_lengths.materials)
     |> validate_number(:price, greater_than: 0, message: "Price must be greater than zero.")
+    |> validate_number(:price,
+      less_than_or_equal_to: @max_price,
+      message: "Price can be at most #{@max_price_text}."
+    )
     |> validate_inclusion(:units, ["cm", "in"])
-    |> validate_number(:width, greater_than: 0)
-    |> validate_number(:length, greater_than: 0)
-    |> validate_number(:height, greater_than: 0)
+    |> validate_dimension(:width)
+    |> validate_dimension(:length)
+    |> validate_dimension(:height)
+  end
+
+  defp validate_dimension(changeset, field) do
+    changeset
+    |> validate_number(field, greater_than: 0)
+    |> validate_number(field,
+      less_than_or_equal_to: @max_dimension,
+      message: "must be at most #{@max_dimension}"
+    )
   end
 
   @doc """

@@ -386,6 +386,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
             />
             <.input
               field={@form[:nickname]}
+              maxlength={Artist.max_length(:nickname)}
               label={raw("Nickname <span class=\"text-error\">*</span>")}
               placeholder="Artist's display name"
               required
@@ -394,17 +395,20 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
             <div class="grid grid-cols-3 gap-4">
               <.input
                 field={@form[:first_name]}
+                maxlength={Artist.max_length(:first_name)}
                 label={raw("First Name <span class=\"text-error\">*</span>")}
                 required
                 phx-debounce="blur"
               />
               <.input
                 field={@form[:middle_name]}
+                maxlength={Artist.max_length(:middle_name)}
                 label="Middle Name"
                 phx-debounce="blur"
               />
               <.input
                 field={@form[:last_name]}
+                maxlength={Artist.max_length(:last_name)}
                 label={raw("Last Name <span class=\"text-error\">*</span>")}
                 required
                 phx-debounce="blur"
@@ -447,6 +451,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
             <div class="grid grid-cols-2 gap-4">
               <.input
                 field={@form[:email]}
+                maxlength={Artist.max_length(:email)}
                 type="email"
                 label={raw("Email <span class=\"text-error\">*</span>")}
                 required
@@ -454,6 +459,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
               />
               <.input
                 field={@form[:phone]}
+                maxlength={Artist.max_length(:phone)}
                 type="tel"
                 label={raw("Phone <span class=\"text-error\">*</span>")}
                 placeholder="e.g., 416-555-0101"
@@ -472,6 +478,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
               <div class="col-span-2">
                 <.input
                   field={@form[:street_address]}
+                  maxlength={Artist.max_length(:street_address)}
                   label={raw("Street Address <span class=\"text-error\">*</span>")}
                   required
                   phx-debounce="blur"
@@ -479,6 +486,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
               </div>
               <.input
                 field={@form[:apt_info]}
+                maxlength={Artist.max_length(:apt_info)}
                 label="Apartment/Unit"
                 placeholder="e.g., Suite 3B"
                 phx-debounce="blur"
@@ -486,6 +494,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
             </div>
             <.input
               field={@form[:area_code]}
+              maxlength={Artist.max_length(:area_code)}
               label={raw("Area Code / Neighborhood <span class=\"text-error\">*</span>")}
               placeholder="e.g., M5V 2T6"
               required
@@ -500,6 +509,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
             </h3>
             <.input
               field={@form[:bio]}
+              maxlength={Artist.max_length(:bio)}
               type="textarea"
               label={raw("Bio <span class=\"text-error\">*</span>")}
               rows="4"
@@ -508,6 +518,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
             />
             <.input
               field={@form[:medium]}
+              maxlength={Artist.max_mediums_text_length()}
               label={raw("Mediums (comma-separated) <span class=\"text-error\">*</span>")}
               placeholder="e.g., Oil painting, Acrylic painting, Mixed media"
               required
@@ -522,6 +533,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
             </h3>
             <.input
               field={@form[:announcement]}
+              maxlength={Artist.max_length(:announcement)}
               type="textarea"
               label="Announcement text"
               placeholder="e.g. New collection dropping this weekend!"
@@ -541,14 +553,21 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
               Online Presence
             </h3>
             <div class="grid grid-cols-3 gap-4">
-              <.input field={@form[:homepage]} label="Homepage" placeholder="https://..." />
+              <.input
+                field={@form[:homepage]}
+                label="Homepage"
+                placeholder="https://..."
+                maxlength={Artist.max_length(:homepage)}
+              />
               <.input
                 field={@form[:facebook]}
+                maxlength={Artist.max_length(:facebook)}
                 label="Facebook"
                 placeholder="https://facebook.com/..."
               />
               <.input
                 field={@form[:instagram]}
+                maxlength={Artist.max_length(:instagram)}
                 label="Instagram"
                 placeholder="https://instagram.com/..."
               />

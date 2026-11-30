@@ -458,6 +458,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Nickname --%>
                 <.input
                   field={@form[:nickname]}
+                  maxlength={Artist.max_length(:nickname)}
                   label={
                     raw(
                       "Store name (visible to customers, 2–200 characters) <span class=\"text-error\">*</span>"
@@ -471,6 +472,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- First Name --%>
                 <.input
                   field={@form[:first_name]}
+                  maxlength={Artist.max_length(:first_name)}
                   label={raw("First Name <span class=\"text-error\">*</span>")}
                   required
                   phx-debounce="blur"
@@ -479,6 +481,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Last Name --%>
                 <.input
                   field={@form[:last_name]}
+                  maxlength={Artist.max_length(:last_name)}
                   label={raw("Last Name <span class=\"text-error\">*</span>")}
                   required
                   phx-debounce="blur"
@@ -487,12 +490,14 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Middle Name --%>
                 <.input
                   field={@form[:middle_name]}
+                  maxlength={Artist.max_length(:middle_name)}
                   label="Middle Name"
                 />
 
                 <%!-- Email --%>
                 <.input
                   field={@form[:email]}
+                  maxlength={Artist.max_length(:email)}
                   type="email"
                   label={raw("Email <span class=\"text-error\">*</span>")}
                   required
@@ -502,6 +507,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Phone --%>
                 <.input
                   field={@form[:phone]}
+                  maxlength={Artist.max_length(:phone)}
                   type="tel"
                   label={raw("Phone <span class=\"text-error\">*</span>")}
                   placeholder="e.g., 416-555-0101"
@@ -512,6 +518,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Street Address --%>
                 <.input
                   field={@form[:street_address]}
+                  maxlength={Artist.max_length(:street_address)}
                   label={raw("Street Address <span class=\"text-error\">*</span>")}
                   required
                   phx-debounce="blur"
@@ -520,6 +527,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Apartment Info --%>
                 <.input
                   field={@form[:apt_info]}
+                  maxlength={Artist.max_length(:apt_info)}
                   label="Apartment/Unit"
                   placeholder="e.g., Suite 3B, Unit 405"
                   phx-debounce="blur"
@@ -528,6 +536,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Area Code / Neighborhood --%>
                 <.input
                   field={@form[:area_code]}
+                  maxlength={Artist.max_length(:area_code)}
                   label={
                     raw(
                       "Area Code / Neighborhood (visible to customers) <span class=\"text-error\">*</span>"
@@ -571,6 +580,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Bio --%>
                 <.input
                   field={@form[:bio]}
+                  maxlength={Artist.max_length(:bio)}
                   type="textarea"
                   label={
                     raw(
@@ -585,6 +595,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 <%!-- Medium (array of strings) --%>
                 <.input
                   field={@form[:medium]}
+                  maxlength={Artist.max_mediums_text_length()}
                   label={
                     raw(
                       "Mediums, comma-separated. (visible to customers) <span class=\"text-error\">*</span>"
@@ -605,8 +616,9 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
                 </p>
                 <.input
                   field={@form[:announcement]}
+                  maxlength={Artist.max_length(:announcement)}
                   type="textarea"
-                  label="Announcement text — max 100 characters. Visible to customers if the announcement is active."
+                  label={"Announcement text — max #{Artist.max_length(:announcement)} characters. Visible to customers if the announcement is active."}
                   placeholder="e.g. I'll be at the Toronto Art Fair, booth 42 — come say hi!"
                   rows="2"
                   phx-debounce="blur"

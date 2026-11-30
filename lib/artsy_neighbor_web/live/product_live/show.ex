@@ -23,6 +23,7 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.Conversations
   alias ArtsyNeighbor.Orders
+  alias ArtsyNeighbor.Orders.OrderItem
   alias ArtsyNeighbor.Reviews
   alias ArtsyNeighborWeb.Params
 
@@ -170,7 +171,8 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
   # artist (starting one if there is none), then opens the conversation,
   # where the two of them arrange the rest.
   # Orders refuses a one-of-a-kind work that is already in the order
-  # ({:error, :unique_work}).
+  # ({:error, :unique_work}), and a work the order already holds
+  # OrderItem.max_quantity/0 of ({:error, :quantity_limit}).
   def handle_event("request_to_buy", _params, socket) do
     product = socket.assigns.product
     scope = socket.assigns.current_scope
@@ -197,6 +199,14 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
 
       {:error, :not_available} ->
         {:noreply, put_flash(socket, :error, "Sorry, this work is no longer for sale.")}
+
+      {:error, :quantity_limit} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Your order already holds #{OrderItem.max_quantity()} of this work, the most one order can."
+         )}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Something went wrong. Please try again.")}

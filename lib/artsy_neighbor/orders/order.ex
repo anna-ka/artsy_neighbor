@@ -37,6 +37,33 @@ defmodule ArtsyNeighbor.Orders.Order do
     timestamps(type: :utc_datetime)
   end
 
+  # The longest each pick-up detail may be, in characters. The vendor
+  # types these in the Schedule Pick-up form (ConversationLive.Show),
+  # which uses them for `maxlength` (max_length/1). Without the check a
+  # longer value crashed the save (audit C-4). The instructions are a
+  # text column; 500 matches the vendor's saved pick-up note
+  # (Artist's delivery_info), which the form can fill them from and save
+  # them as.
+  @max_lengths %{
+    pickup_date: 100,
+    pickup_time: 100,
+    pickup_address: 255,
+    pickup_instructions: 500,
+    delivery_address: 255
+  }
+
+  # The money columns are numeric(10,2): at most 99,999,999.99. A larger
+  # total would crash the save, so it is refused instead. Prices are
+  # capped (Product.max_price/0) and so are quantities
+  # (OrderItem.max_quantity/0), but not the number of items.
+  @max_amount 100_000_000
+
+  @doc """
+  The longest the pick-up detail `field` may be, in characters. For the
+  Schedule Pick-up form's `maxlength`.
+  """
+  def max_length(field), do: Map.fetch!(@max_lengths, field)
+
   @doc false
   def changeset(order, attrs) do
     order
@@ -63,5 +90,17 @@ defmodule ArtsyNeighbor.Orders.Order do
       :artist_name
     ])
     |> validate_required([:status, :delivery_method, :conversation_id, :buyer_id, :artist_id])
+    |> validate_max_lengths()
+    |> validate_number(:subtotal, less_than: @max_amount, message: "is too large")
+    |> validate_number(:total, less_than: @max_amount, message: "is too large")
+  end
+
+  # Checks every field in @max_lengths that is being changed.
+  # Counted in code points, as Postgres counts: one emoji like a family
+  # or a flag is a single letter on screen but several code points.
+  defp validate_max_lengths(changeset) do
+    Enum.reduce(@max_lengths, changeset, fn {field, max}, acc ->
+      validate_length(acc, field, max: max, count: :codepoints)
+    end)
   end
 end

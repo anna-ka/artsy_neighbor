@@ -676,6 +676,73 @@ defmodule ArtsyNeighborWeb.ConversationLive.ShowTest do
       assert reload_order(order).pickup_address == "1 Fort St"
     end
 
+    # Audit C-4: the form fills the instructions from the vendor's saved
+    # note (up to 500 characters), and the column held only 255, so
+    # pressing Send crashed the page.
+    test "the vendor can schedule with a long saved pick-up note" do
+      %{order: order, artist: artist, vendor_user: vendor_user} = open_order()
+      long_note = String.duplicate("Ring the side door. ", 20)
+      assert String.length(long_note) > 255
+
+      {:ok, _artist} =
+        Artists.update_pickup_defaults(artist, %{delivery_info: %{"pickup" => long_note}})
+
+      {:ok, _confirmed} = Orders.confirm_order(Scope.for_user(vendor_user), order)
+      lv = live_as(vendor_user, order.conversation_id)
+
+      lv |> element("[phx-click='open_schedule_form']") |> render_click()
+
+      lv
+      |> form("form[phx-submit='submit_schedule']", schedule: %{address: "1 Fort St"})
+      |> render_submit()
+
+      assert reload_order(order).pickup_instructions == String.trim(long_note)
+    end
+
+    test "a pick-up address that is too long gets a message saying so" do
+      %{order: order, vendor_user: vendor_user} = open_order()
+      {:ok, _confirmed} = Orders.confirm_order(Scope.for_user(vendor_user), order)
+      lv = live_as(vendor_user, order.conversation_id)
+
+      lv |> element("[phx-click='open_schedule_form']") |> render_click()
+
+      # The box stops at 255 characters (maxlength), so only a hand-made
+      # request gets here.
+      html =
+        render_submit(lv, "submit_schedule", %{
+          "schedule" => %{
+            "order_id" => to_string(order.id),
+            "address" => String.duplicate("x", 256)
+          }
+        })
+
+      assert html =~ "The pick-up address is too long: at most 255 characters."
+      assert reload_order(order).pickup_scheduled_at == nil
+    end
+
+    test "details the order refused are not saved as the vendor's default" do
+      %{order: order, artist: artist, vendor_user: vendor_user} = open_order()
+      {:ok, _confirmed} = Orders.confirm_order(Scope.for_user(vendor_user), order)
+      lv = live_as(vendor_user, order.conversation_id)
+
+      lv |> element("[phx-click='open_schedule_form']") |> render_click()
+
+      html =
+        render_submit(lv, "submit_schedule", %{
+          "schedule" => %{
+            "order_id" => to_string(order.id),
+            "address" => "1 Fort St",
+            "instructions" => String.duplicate("x", 501),
+            "save_default" => "true"
+          }
+        })
+
+      assert html =~ "The instructions are too long: at most 500 characters."
+      saved = Artists.get_artist!(artist.id)
+      assert saved.default_pickup_address == artist.default_pickup_address
+      assert saved.delivery_info == artist.delivery_info
+    end
+
     test "the buyer can add a unit and cancel the order" do
       %{order: order, buyer: buyer} = open_order()
       lv = live_as(buyer, order.conversation_id)

@@ -34,6 +34,55 @@ defmodule ArtsyNeighbor.Artists.Artist do
     timestamps(type: :utc_datetime)
   end
 
+  # The longest each text field may be, in characters. Most of these
+  # columns hold at most 255 characters, and a longer value would crash
+  # the save instead of showing an error (audit C-4); the others keep a
+  # page from becoming very long. Both changesets that take what the
+  # artist types check all of these (validate_max_lengths/1), and the
+  # forms use them for `maxlength` (max_length/1), so people are stopped
+  # while typing.
+  @max_lengths %{
+    nickname: 200,
+    first_name: 200,
+    last_name: 200,
+    middle_name: 200,
+    email: 160,
+    street_address: 200,
+    apt_info: 100,
+    area_code: 10,
+    phone: 30,
+    bio: 4000,
+    homepage: 255,
+    instagram: 255,
+    facebook: 255,
+    announcement: 254,
+    default_pickup_address: 255
+  }
+
+  # Each medium ("Oil painting") may be up to this long, and a profile
+  # may list up to this many.
+  @max_medium_length 50
+  @max_mediums 20
+
+  @doc """
+  The longest the text field `field` may be, in characters. For the
+  forms' `maxlength`.
+  """
+  def max_length(field), do: Map.fetch!(@max_lengths, field)
+
+  @doc "The longest one medium may be, in characters."
+  def max_medium_length, do: @max_medium_length
+
+  @doc "How many mediums a profile may list."
+  def max_mediums, do: @max_mediums
+
+  @doc """
+  The longest the forms' mediums box may be: the mediums are typed in
+  one box, separated by ", ", so the most mediums at their longest.
+  For the box's `maxlength`; the changeset checks each medium.
+  """
+  def max_mediums_text_length, do: @max_mediums * (@max_medium_length + 2)
+
   @doc """
   Creates a changeset for activating the artist's status.
   This makes the profile visible to public.
@@ -80,11 +129,12 @@ defmodule ArtsyNeighbor.Artists.Artist do
       :area_code,
       :medium
     ])
-    |> validate_length(:bio, min: 75, max: 4000)
-    |> validate_length(:nickname, min: 2, max: 200)
-    |> validate_length(:announcement, max: 100)
-    |> validate_length(:first_name, min: 2, max: 200)
-    |> validate_length(:last_name, min: 2, max: 200)
+    |> validate_length(:bio, min: 75)
+    |> validate_length(:nickname, min: 2)
+    |> validate_length(:first_name, min: 2)
+    |> validate_length(:last_name, min: 2)
+    |> validate_max_lengths()
+    |> validate_mediums()
     |> validate_email()
     |> validate_phone()
     |> validate_canadian_postal_code()
@@ -130,7 +180,8 @@ defmodule ArtsyNeighbor.Artists.Artist do
       :street_address,
       :area_code
     ])
-    |> validate_length(:nickname, min: 2, max: 200)
+    |> validate_length(:nickname, min: 2)
+    |> validate_max_lengths()
     |> validate_email()
     |> assoc_constraint(:user)
     |> unique_constraint(:email)
@@ -210,7 +261,46 @@ defmodule ArtsyNeighbor.Artists.Artist do
   def pickup_defaults_changeset(artist, attrs) do
     artist
     |> cast(attrs, [:default_pickup_address, :delivery_info])
-    |> validate_length(:default_pickup_address, max: 255)
+    |> validate_max_lengths()
+    # The saved pick-up note (delivery_info["pickup"]) is at most 500
+    # characters, as in the profile form. Not the check that every note
+    # belongs to one of delivery_options: the Schedule Pick-up form
+    # saves a "pickup" note whatever the artist's options are.
+    |> validate_delivery_notes_length()
+  end
+
+  # Checks every field in @max_lengths. A field that isn't being changed
+  # is skipped (validate_length only looks at changes). Counted in code
+  # points, as Postgres counts: one emoji like a family or a flag is a
+  # single letter on screen but several code points.
+  defp validate_max_lengths(changeset) do
+    Enum.reduce(@max_lengths, changeset, fn {field, max}, acc ->
+      validate_length(acc, field, max: max, count: :codepoints)
+    end)
+  end
+
+  # The mediums come from one text box, split on commas (the profile
+  # form does that), so each one is free text: check the number of them
+  # and the length of each.
+  defp validate_mediums(changeset) do
+    changeset
+    |> validate_length(:medium,
+      max: @max_mediums,
+      message: "can list at most #{@max_mediums} mediums"
+    )
+    |> validate_change(:medium, fn :medium, mediums ->
+      too_long =
+        Enum.filter(mediums, fn medium ->
+          # In code points, as in validate_max_lengths/1.
+          is_binary(medium) and length(String.codepoints(medium)) > @max_medium_length
+        end)
+
+      if too_long == [] do
+        []
+      else
+        [medium: "each medium can be at most #{@max_medium_length} characters"]
+      end
+    end)
   end
 
   # If the status field has changed, update the status_changed_at timestamp

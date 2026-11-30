@@ -15,6 +15,10 @@ defmodule ArtsyNeighbor.Orders do
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Reviews.ReviewNotifier
 
+  # The most of one work an order may hold (a module attribute, so it can
+  # be used in a pattern's `when`).
+  @max_quantity OrderItem.max_quantity()
+
   # ---------------------------------------------------------------------------
   # Who is acting
   #
@@ -105,7 +109,8 @@ defmodule ArtsyNeighbor.Orders do
   - {:error, :wrong_artist} if a work isn't by the conversation's artist,
   - {:error, :not_available} if a work isn't for sale
     (Products.for_sale?/1),
-  - {:error, :invalid_quantity} if a quantity isn't a positive integer,
+  - {:error, :invalid_quantity} if a quantity isn't a positive integer
+    or is above OrderItem.max_quantity/0,
   - {:error, :unique_work} if a one-of-a-kind work has quantity above 1.
   """
   def create_order(scope, %Conversation{} = conversation, items, delivery_method \\ :pickup) do
@@ -122,7 +127,7 @@ defmodule ArtsyNeighbor.Orders do
       Enum.any?(items, fn %{product: p} -> not Products.for_sale?(p.id) end) ->
         {:error, :not_available}
 
-      Enum.any?(items, fn %{quantity: q} -> not (is_integer(q) and q > 0) end) ->
+      Enum.any?(items, fn %{quantity: q} -> not valid_quantity?(q) end) ->
         {:error, :invalid_quantity}
 
       Enum.any?(items, fn %{product: p, quantity: q} -> p.unique_work and q > 1 end) ->
@@ -133,6 +138,11 @@ defmodule ArtsyNeighbor.Orders do
         artist = Repo.get!(Artist, conversation.artist_id)
         do_create_order(conversation, buyer, artist, items, delivery_method)
     end
+  end
+
+  # A whole number from 1 to OrderItem.max_quantity/0.
+  defp valid_quantity?(quantity) do
+    is_integer(quantity) and quantity > 0 and quantity <= @max_quantity
   end
 
   # True if the scope's user is the buyer of this (buyer-artist)
@@ -412,7 +422,9 @@ defmodule ArtsyNeighbor.Orders do
   - {:error, :not_available} if the work isn't for sale
     (Products.for_sale?/1; the vendor can't add a draft, paused or
     archived work either),
-  - {:error, :unique_work} if it's a one-of-a-kind work already in the order.
+  - {:error, :unique_work} if it's a one-of-a-kind work already in the order,
+  - {:error, :quantity_limit} if the order already holds
+    OrderItem.max_quantity/0 of it.
   """
   def add_item_to_order(scope, %Order{} = order, product) do
     with {:ok, role} <- authorize(scope, order, [:buyer, :vendor]) do
@@ -441,6 +453,9 @@ defmodule ArtsyNeighbor.Orders do
 
       product.unique_work and already_in_order != nil ->
         {:error, :unique_work}
+
+      already_in_order != nil and already_in_order.quantity >= @max_quantity ->
+        {:error, :quantity_limit}
 
       true ->
         specs =
@@ -542,7 +557,9 @@ defmodule ArtsyNeighbor.Orders do
   - {:error, :unique_work} if the item is a one-of-a-kind work (there is
     only one of it, so its quantity stays 1),
   - {:error, :not_available} if the work is no longer for sale (it can
-    still be removed from the order).
+    still be removed from the order),
+  - {:error, :quantity_limit} if the order already holds
+    OrderItem.max_quantity/0 of it.
   """
   def increment_order_item(scope, %Order{} = order, order_item_id) do
     with {:ok, role} <- authorize(scope, order, [:buyer, :vendor]) do
@@ -561,6 +578,9 @@ defmodule ArtsyNeighbor.Orders do
 
       %OrderItem{product: %{unique_work: true}} ->
         {:error, :unique_work}
+
+      %OrderItem{quantity: quantity} when quantity >= @max_quantity ->
+        {:error, :quantity_limit}
 
       item ->
         if Products.for_sale?(item.product_id) do

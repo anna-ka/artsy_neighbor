@@ -570,6 +570,7 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
           <%!-- Title --%>
           <.input
             field={@form[:title]}
+            maxlength={Product.max_length(:title)}
             type="text"
             label={raw("Title <span class=\"text-error\">*</span>")}
             placeholder="Product title"
@@ -609,6 +610,7 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
           <%!-- Description --%>
           <.input
             field={@form[:descr]}
+            maxlength={Product.max_length(:descr)}
             type="textarea"
             label={raw("Description <span class=\"text-error\">*</span>")}
             rows="3"
@@ -618,6 +620,7 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
           <%!-- Details --%>
           <.input
             field={@form[:details]}
+            maxlength={Product.max_length(:details)}
             type="textarea"
             label={raw("Details <span class=\"text-error\">*</span>")}
             rows="4"
@@ -627,6 +630,7 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
           <%!-- Price --%>
           <.input
             field={@form[:price]}
+            max={Product.max_price()}
             type="number"
             label={raw("Price <span class=\"text-error\">*</span>")}
             step="any"
@@ -695,6 +699,7 @@ defmodule ArtsyNeighborWeb.VendorLive.ProductForm do
           <%!-- Materials --%>
           <.input
             field={@form[:materials]}
+            maxlength={Product.max_length(:materials)}
             type="text"
             label="Materials"
             placeholder="e.g., Oil on canvas, stretched linen"

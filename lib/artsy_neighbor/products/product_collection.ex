@@ -29,7 +29,9 @@ defmodule ArtsyNeighbor.Products.ProductCollection do
     collection
     |> cast(attrs, [:name])
     |> validate_required([:name, :position, :artist_id])
-    |> validate_length(:name, min: 1, max: 100)
+    # In code points, as Postgres counts the varchar column: one emoji
+    # can be several.
+    |> validate_length(:name, min: 1, max: 100, count: :codepoints)
     |> assoc_constraint(:artist)
     |> unique_constraint(:artist_id,
       name: :product_collections_one_default_per_artist,

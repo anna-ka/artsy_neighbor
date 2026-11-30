@@ -260,6 +260,26 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
                view |> element("button", "Request to buy") |> render_click()
     end
 
+    test "Request to buy says so when the order already holds 99 of the work", %{conn: conn} do
+      %{conn: conn, user: buyer} = register_and_log_in_user(%{conn: conn})
+      product = product_fixture()
+
+      {:ok, conversation} =
+        ArtsyNeighbor.Conversations.find_or_create_conversation(buyer.id, product.artist_id)
+
+      {:ok, _order} =
+        ArtsyNeighbor.Orders.create_order(
+          ArtsyNeighbor.Accounts.Scope.for_user(buyer),
+          conversation,
+          [%{product: product, quantity: 99}]
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/products/#{product}")
+
+      assert view |> element("button", "Request to buy") |> render_click() =~
+               "Your order already holds 99 of this work, the most one order can."
+    end
+
     test "Send message opens the conversation with the artist", %{conn: conn} do
       %{conn: conn} = register_and_log_in_user(%{conn: conn})
       product = product_fixture()

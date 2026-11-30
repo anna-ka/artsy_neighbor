@@ -5,6 +5,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Orders.Order
+  alias ArtsyNeighbor.Orders.OrderItem
   alias ArtsyNeighbor.Conversations.ConversationEvent
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Products.Product
@@ -407,6 +408,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
                             name="schedule[address]"
                             placeholder="Pick-up address"
                             required
+                            maxlength={Order.max_length(:pickup_address)}
                             value={default_pickup_address(order, @current_scope.artist)}
                             class="input input-bordered input-sm w-full"
                           />
@@ -414,6 +416,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
                             name="schedule[instructions]"
                             placeholder="Special instructions (optional)"
                             rows="2"
+                            maxlength={Order.max_length(:pickup_instructions)}
                             class="textarea textarea-bordered textarea-sm w-full"
                           >{default_pickup_instructions(order, @current_scope.artist)}</textarea>
                           <label class="flex items-center gap-2 text-xs text-base-content/60">
@@ -691,6 +694,9 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
       {:error, :not_available} ->
         {:noreply, put_flash(socket, :error, "This work is no longer for sale.")}
 
+      {:error, :quantity_limit} ->
+        {:noreply, put_flash(socket, :error, quantity_limit_message())}
+
       _ ->
         {:noreply, put_flash(socket, :error, "Could not update quantity.")}
     end
@@ -791,6 +797,9 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
       {:error, :not_available} ->
         {:noreply, put_flash(socket, :error, "That work isn't for sale, so it can't be added.")}
 
+      {:error, :quantity_limit} ->
+        {:noreply, put_flash(socket, :error, quantity_limit_message())}
+
       _ ->
         {:noreply, put_flash(socket, :error, "Could not add item.")}
     end
@@ -871,13 +880,6 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
         {:noreply, put_flash(socket, :error, "Pick-up date can't be in the past.")}
 
       true ->
-        if save_default do
-          Artists.update_pickup_defaults(artist, %{
-            default_pickup_address: address,
-            delivery_info: Map.put(artist.delivery_info || %{}, "pickup", instructions)
-          })
-        end
-
         completion_url = url(~p"/orders/#{order.id}/complete-purchase/#{order.complete_token}")
         date = format_picked_date(date_raw)
         time = format_picked_time(time_raw)
@@ -890,12 +892,72 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
                completion_url: completion_url
              }) do
           {:ok, _event} ->
-            {:noreply, assign(socket, :schedule_pickup_order_id, nil)}
+            socket = assign(socket, :schedule_pickup_order_id, nil)
+
+            # Only once the pick-up is sent, so details the order refused
+            # (too long) are never saved as the default either.
+            if save_default do
+              {:noreply, save_pickup_defaults(socket, artist, address, instructions)}
+            else
+              {:noreply, socket}
+            end
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            {:noreply, put_flash(socket, :error, pickup_error_message(changeset))}
 
           {:error, _} ->
             {:noreply, put_flash(socket, :error, "Could not send schedule. Please try again.")}
         end
     end
+  end
+
+  # "Save as my default pickup info": the address and the instructions
+  # become what the form is filled with next time.
+  defp save_pickup_defaults(socket, artist, address, instructions) do
+    result =
+      Artists.update_pickup_defaults(artist, %{
+        default_pickup_address: address,
+        delivery_info: Map.put(artist.delivery_info || %{}, "pickup", instructions)
+      })
+
+    case result do
+      {:ok, _artist} ->
+        socket
+
+      {:error, _changeset} ->
+        put_flash(
+          socket,
+          :error,
+          "The pick-up was sent, but it couldn't be saved as your default pick-up info."
+        )
+    end
+  end
+
+  # The pick-up form's boxes stop at their limit while typing (maxlength),
+  # so this shows only for text that got past them. The only checks on
+  # these fields are their lengths (Order.max_length/1).
+  defp pickup_error_message(changeset) do
+    starts = %{
+      pickup_date: "The pick-up date is",
+      pickup_time: "The pick-up time is",
+      pickup_address: "The pick-up address is",
+      pickup_instructions: "The instructions are"
+    }
+
+    too_long =
+      Enum.find(changeset.errors, fn {field, _error} -> Map.has_key?(starts, field) end)
+
+    case too_long do
+      {field, _error} ->
+        "#{starts[field]} too long: at most #{Order.max_length(field)} characters."
+
+      nil ->
+        "Could not send schedule. Please try again."
+    end
+  end
+
+  defp quantity_limit_message do
+    "An order can hold at most #{OrderItem.max_quantity()} of one work."
   end
 
   defp reload_open_orders(socket) do

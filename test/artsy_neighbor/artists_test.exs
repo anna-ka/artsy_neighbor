@@ -1315,9 +1315,10 @@ defmodule ArtsyNeighbor.ArtistsTest do
       assert changeset.valid?
     end
 
-    # 100 characters is the hard limit — anything longer would break the banner layout
-    test "rejects announcement over 100 characters" do
-      long_text = String.duplicate("x", 101)
+    # 254 characters (her choice, 2026-11-30: it fits the varchar(255)
+    # column). It was 100 until then.
+    test "rejects announcement over 254 characters" do
+      long_text = String.duplicate("x", 255)
 
       changeset =
         Artist.activation_changeset(%Artist{}, Map.put(@valid_attrs, :announcement, long_text))
@@ -1325,8 +1326,8 @@ defmodule ArtsyNeighbor.ArtistsTest do
       assert errors_on(changeset).announcement != []
     end
 
-    test "accepts announcement of exactly 100 characters" do
-      text = String.duplicate("x", 100)
+    test "accepts announcement of exactly 254 characters" do
+      text = String.duplicate("x", 254)
 
       changeset =
         Artist.activation_changeset(%Artist{}, Map.put(@valid_attrs, :announcement, text))
