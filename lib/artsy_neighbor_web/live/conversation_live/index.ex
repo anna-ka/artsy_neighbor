@@ -300,13 +300,13 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
                 <div class="avatar placeholder">
                   <div class="w-12 h-12 rounded-full bg-base-300 text-base-content">
                     <span class="text-lg font-bold">
-                      {String.first(conversation.buyer.username || conversation.buyer.email)}
+                      {String.first(conversation.buyer.username)}
                     </span>
                   </div>
                 </div>
                 <div class="flex-1 min-w-0">
                   <p class="font-semibold text-base-content truncate">
-                    {conversation.buyer.username || conversation.buyer.email}
+                    {conversation.buyer.username}
                   </p>
                   <p class="text-xs text-base-content/50">
                     {format_last_event_at(conversation.last_event_at)}

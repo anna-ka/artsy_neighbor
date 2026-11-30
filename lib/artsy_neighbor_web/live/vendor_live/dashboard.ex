@@ -21,7 +21,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
         artist = ArtsyNeighbor.Artists.get_artist!(artist.id)
         products = Products.get_products_by_artist_all_status(artist.id)
         collections = Products.list_collections_for_artist(artist.id)
-        recent_sales = artist.id |> Orders.list_orders_for_artist() |> Enum.take(3)
+        recent_sales = Orders.list_recent_orders_for_artist(artist.id, 3)
         user_id = socket.assigns.current_scope.user.id
         reviewed_ids = Reviews.reviewed_order_ids_as_vendor(user_id)
 
@@ -457,7 +457,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
               class="flex items-center gap-4 py-4 px-3 rounded-lg hover:bg-base-200 transition-colors"
             >
               <div class="flex-1 min-w-0">
-                <p class="font-semibold text-base-content">{order.buyer_email}</p>
+                <p class="font-semibold text-base-content">{order.buyer.username}</p>
                 <p class="text-sm text-base-content/60 truncate">{item_summary(order.items)}</p>
                 <p class="text-xs text-base-content/40 mt-0.5">{format_date(order.inserted_at)}</p>
               </div>

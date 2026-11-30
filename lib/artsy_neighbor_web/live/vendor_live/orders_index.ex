@@ -51,7 +51,7 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersIndex do
             class="flex items-center gap-4 py-4 px-3 rounded-lg hover:bg-base-200 transition-colors"
           >
             <div class="flex-1 min-w-0">
-              <p class="font-semibold text-base-content">{order.buyer_email}</p>
+              <p class="font-semibold text-base-content">{order.buyer.username}</p>
               <p class="text-sm text-base-content/60 truncate">{item_summary(order.items)}</p>
               <p class="text-xs text-base-content/40 mt-0.5">{format_date(order.inserted_at)}</p>
             </div>

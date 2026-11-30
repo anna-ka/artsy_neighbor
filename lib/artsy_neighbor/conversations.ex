@@ -82,6 +82,26 @@ defmodule ArtsyNeighbor.Conversations do
   # functions written by Anna
 
   @doc """
+  True if the buyer has ever sent this artist a message, in any of
+  their conversations. Messages the buyer has since deleted count too,
+  and so do archived conversations: deleting a message mustn't make
+  its sender impossible to report (see Reviews.may_report_buyer?/2).
+  A message is the buyer's by its `actor_type`: in a conversation
+  between one buyer and one artist that is unambiguous, and it doesn't
+  depend on `actor_id` being filled in.
+  """
+  def buyer_has_messaged_artist?(buyer_id, artist_id) do
+    from(e in ConversationEvent,
+      join: c in Conversation,
+      on: c.id == e.conversation_id,
+      where:
+        c.buyer_id == ^buyer_id and c.artist_id == ^artist_id and
+          e.event_type == :message and e.actor_type == :buyer
+    )
+    |> Repo.exists?()
+  end
+
+  @doc """
     Finds an existing conversation between a buyer and artist, or creates one if it doesn't exist.
   """
   def find_or_create_conversation(buyer_id, artist_id) do

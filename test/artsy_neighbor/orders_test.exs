@@ -1026,6 +1026,23 @@ defmodule ArtsyNeighbor.OrdersTest do
       result = Orders.list_orders_for_artist(artist.id)
       assert Enum.map(result, & &1.id) == [cancelled.id]
     end
+
+    test "list_recent_orders_for_artist/2 returns only the newest few, newest first" do
+      artist = artist_fixture()
+
+      ids =
+        for _ <- 1..4 do
+          %{order: order} = new_order(artist: artist)
+          order.id
+        end
+
+      %{} = new_order()
+
+      result = Orders.list_recent_orders_for_artist(artist.id, 3)
+      assert Enum.map(result, fn order -> order.id end) == ids |> Enum.reverse() |> Enum.take(3)
+      # The buyer is loaded too: the dashboard shows their username.
+      assert Enum.all?(result, fn order -> order.buyer.username end)
+    end
   end
 
   # ---------------------------------------------------------------------------

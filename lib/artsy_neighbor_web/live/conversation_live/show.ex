@@ -11,6 +11,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   alias ArtsyNeighbor.Conversations.ConversationEvent
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Products.Product
+  alias ArtsyNeighbor.Reviews
   alias ArtsyNeighbor.Artists
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1]
@@ -61,7 +62,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
                    Images.first_url(conversation.artist.artist_images, :thumb)}
                 else
                   buyer = conversation.buyer
-                  {buyer.username || buyer.email, nil}
+                  {buyer.username, nil}
                 end
 
               {role, name, thumb}
@@ -83,6 +84,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
             |> assign(:current_role, current_role)
             |> assign(:other_name, other_name)
             |> assign(:other_thumbnail, other_thumbnail)
+            |> assign(:can_report_buyer, can_report_buyer?(conversation, current_role))
             |> assign(:form, to_form(msg_changeset))
             |> assign(
               :open_orders,
@@ -142,6 +144,17 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
                     {if @current_role == :buyer, do: "Artist", else: "Buyer"}
                   <% end %>
                 </p>
+                <%!-- Harassment can happen in messages alone, without an order,
+                     so the vendor can report the buyer from here too. --%>
+                <.link
+                  :if={@can_report_buyer}
+                  navigate={
+                    ~p"/flag/buyer/#{@conversation.buyer_id}?#{[return_to: ~p"/messages/#{@conversation.id}", return_label: "Conversation"]}"
+                  }
+                  class="text-xs text-base-content/40 underline"
+                >
+                  Report a concern about this buyer
+                </.link>
               </div>
             </div>
 
@@ -831,8 +844,31 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
         socket
       end
 
+    # The buyer's first message (or first order) makes the buyer
+    # reportable: show the link without a reload.
+    socket =
+      if socket.assigns.can_report_buyer do
+        socket
+      else
+        assign(
+          socket,
+          :can_report_buyer,
+          can_report_buyer?(socket.assigns.conversation, socket.assigns.current_role)
+        )
+      end
+
     {:noreply, stream_insert(socket, :messages, conv_event)}
   end
+
+  # The vendor sees "Report a concern about this buyer" only when the
+  # report page will open for them (Reviews.may_report_buyer?/2: an
+  # order or a message from the buyer). An empty conversation, made by
+  # a buyer who pressed "Message artist" and never wrote, has no link.
+  defp can_report_buyer?(conversation, :vendor) do
+    Reviews.may_report_buyer?(conversation.artist_id, conversation.buyer_id)
+  end
+
+  defp can_report_buyer?(_conversation, _role), do: false
 
   # True when the viewer is the artist of this conversation. current_role
   # is worked out on the server in handle_params/3, never taken from the

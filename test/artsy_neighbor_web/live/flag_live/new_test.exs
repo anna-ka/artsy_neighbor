@@ -6,7 +6,10 @@ defmodule ArtsyNeighborWeb.FlagLive.NewTest do
   import ArtsyNeighbor.ArtistsFixtures
   import ArtsyNeighbor.ProductsFixtures
   import ArtsyNeighbor.ReviewsFixtures
+  import ArtsyNeighbor.OrdersFixtures
 
+  alias ArtsyNeighbor.Conversations
+  alias ArtsyNeighbor.Repo
   alias ArtsyNeighbor.Reviews
 
   describe "mount / render" do
@@ -22,17 +25,62 @@ defmodule ArtsyNeighborWeb.FlagLive.NewTest do
       assert html =~ artist.nickname
     end
 
-    test "valid buyer subject (reported by a vendor) shows the confirmation banner", %{conn: conn} do
+    test "a vendor can report a buyer they have an order from, named by username", %{
+      conn: conn
+    } do
       vendor_user = user_fixture()
-      artist_fixture(%{user_id: vendor_user.id})
+      artist = artist_fixture(%{user_id: vendor_user.id})
       buyer = user_fixture()
+      order_fixture(%{artist_id: artist.id, buyer_id: buyer.id})
+
+      {:ok, live, html} =
+        conn
+        |> log_in_user(vendor_user)
+        |> live(~p"/flag/buyer/#{buyer.id}")
+
+      # The username, never the email (audit S-5).
+      assert html =~ buyer.username
+      refute html =~ buyer.email
+      refute page_title(live) =~ buyer.email
+    end
+
+    test "a vendor can report a buyer who has only sent them messages", %{conn: conn} do
+      vendor_user = user_fixture()
+      artist = artist_fixture(%{user_id: vendor_user.id})
+      buyer = user_fixture()
+      {:ok, conv} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+      conv = Repo.preload(conv, :artist)
+      {:ok, _} = Conversations.create_message_event(conv, buyer.id, :buyer, "Hello")
 
       {:ok, _live, html} =
         conn
         |> log_in_user(vendor_user)
         |> live(~p"/flag/buyer/#{buyer.id}")
 
-      assert html =~ buyer.email
+      assert html =~ buyer.username
+    end
+
+    test "a vendor can't report a buyer they have no order or message from", %{conn: conn} do
+      vendor_user = user_fixture()
+      artist = artist_fixture(%{user_id: vendor_user.id})
+      buyer = user_fixture()
+      # An order between the buyer and another artist doesn't count.
+      order_fixture(%{buyer_id: buyer.id})
+      # Nor one between this artist and someone else.
+      order_fixture(%{artist_id: artist.id})
+      # Nor a conversation where only the vendor has written.
+      {:ok, conv} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+      conv = Repo.preload(conv, :artist)
+      {:ok, _} = Conversations.create_message_event(conv, vendor_user.id, :vendor, "Hi")
+
+      assert {:error, {:live_redirect, %{flash: flash}}} =
+               conn
+               |> log_in_user(vendor_user)
+               |> live(~p"/flag/buyer/#{buyer.id}")
+
+      # The same message as for an id that doesn't exist, so the page
+      # can't be used to walk through user ids.
+      assert flash["error"] == "We couldn't find that to report."
     end
 
     test "valid product subject shows the confirmation banner", %{conn: conn} do
@@ -100,6 +148,30 @@ defmodule ArtsyNeighborWeb.FlagLive.NewTest do
       assert msg =~ "can't report yourself"
     end
 
+    test "a hidden artist or a review of a buyer looks like an id that doesn't exist", %{
+      conn: conn
+    } do
+      stranger = user_fixture()
+      hidden = artist_fixture(%{status: :inactive})
+      buyer = user_fixture()
+      artist = artist_fixture()
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+
+      review =
+        buyer_review_fixture(%{
+          order_id: order.id,
+          reviewer_id: artist.user_id,
+          buyer_id: buyer.id
+        })
+
+      conn = log_in_user(conn, stranger)
+
+      for path <- [~p"/flag/vendor/#{hidden.id}", ~p"/flag/buyer_review_of/#{review.id}"] do
+        assert {:error, {:live_redirect, %{flash: flash}}} = live(conn, path)
+        assert flash["error"] == "We couldn't find that to report."
+      end
+    end
+
     test "a plain buyer (no artist profile) cannot flag a buyer", %{conn: conn} do
       reporter = user_fixture()
       buyer = user_fixture()
@@ -109,8 +181,7 @@ defmodule ArtsyNeighborWeb.FlagLive.NewTest do
                |> log_in_user(reporter)
                |> live(~p"/flag/buyer/#{buyer.id}")
 
-      assert %{"error" => msg} = flash
-      assert msg =~ "Only vendors"
+      assert flash["error"] == "We couldn't find that to report."
     end
 
     test "an existing pending flag from this reporter skips the form", %{conn: conn} do

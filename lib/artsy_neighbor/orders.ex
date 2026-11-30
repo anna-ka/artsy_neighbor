@@ -491,6 +491,13 @@ defmodule ArtsyNeighbor.Orders do
     vendor_user_id =
       Repo.one(from(a in Artist, where: a.id == ^order.artist_id, select: a.user_id))
 
+    # Each email goes to the person's address as it is now (they may
+    # have changed it since ordering), read from their user row, not
+    # from the copy on the order. The vendor's email names the buyer
+    # by username, never by email.
+    buyer = Repo.get!(User, order.buyer_id)
+    vendor_user = vendor_user_id && Repo.get(User, vendor_user_id)
+
     send_review_request_messages(
       order.buyer_id,
       vendor_user_id,
@@ -500,17 +507,20 @@ defmodule ArtsyNeighbor.Orders do
 
     ReviewNotifier.deliver_review_request_buyer(
       order.id,
-      order.buyer_email,
+      buyer.email,
       order.artist_name,
       buyer_review_url
     )
 
-    ReviewNotifier.deliver_review_request_vendor(
-      order.id,
-      order.vendor_email,
-      order.buyer_email,
-      vendor_review_url
-    )
+    # A profile an admin made with no owner has no one to email.
+    if vendor_user do
+      ReviewNotifier.deliver_review_request_vendor(
+        order.id,
+        vendor_user.email,
+        buyer.username,
+        vendor_review_url
+      )
+    end
   end
 
   # Posts a private review-request message to each party's system inbox.
@@ -999,13 +1009,42 @@ defmodule ArtsyNeighbor.Orders do
     |> Repo.all()
   end
 
-  @doc "Returns all orders for an artist (vendor), sorted newest first."
+  @doc """
+  Returns all orders for an artist (vendor), sorted newest first, with
+  items and the buyer preloaded (vendor pages show the buyer's username,
+  never their email).
+  """
   def list_orders_for_artist(artist_id) do
     Order
     |> where([o], o.artist_id == ^artist_id)
     |> order_by([o], desc: o.inserted_at, desc: o.id)
-    |> preload([:items])
+    |> preload([:items, :buyer])
     |> Repo.all()
+  end
+
+  @doc """
+  The artist's `count` newest orders, with the same preloads as
+  `list_orders_for_artist/1`. For the dashboard, which shows only a
+  few: the limit is applied in the database, before anything is
+  loaded.
+  """
+  def list_recent_orders_for_artist(artist_id, count) do
+    Order
+    |> where([o], o.artist_id == ^artist_id)
+    |> order_by([o], desc: o.inserted_at, desc: o.id)
+    |> limit(^count)
+    |> preload([:items, :buyer])
+    |> Repo.all()
+  end
+
+  @doc """
+  True if the artist has at least one order (in any status) from this
+  buyer. Part of Reviews.may_report_buyer?/2.
+  """
+  def artist_has_order_from_buyer?(artist_id, buyer_id) do
+    Order
+    |> where([o], o.artist_id == ^artist_id and o.buyer_id == ^buyer_id)
+    |> Repo.exists?()
   end
 
   # Converts an OrderItem to a price-explicit amendment spec, preserving the

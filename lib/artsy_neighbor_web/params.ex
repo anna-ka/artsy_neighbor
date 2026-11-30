@@ -217,6 +217,7 @@ defmodule ArtsyNeighborWeb.Params do
     "Artist Directory",
     "Artist page",
     "Back to editing",
+    "Conversation",
     "Order details",
     "Product page",
     "Sale details",

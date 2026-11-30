@@ -46,10 +46,15 @@ defmodule ArtsyNeighborWeb.FlagLive.New do
              |> put_flash(:error, "You can't report yourself.")
              |> push_navigate(to: fallback)}
 
-          subject_type == "buyer" and is_nil(socket.assigns.current_scope.artist) ->
+          # Only something the person can already see (a public artist,
+          # a buyer they've dealt with, ...; see Reviews.may_report?/2).
+          # Anything else gets the same message as for an id that doesn't
+          # exist, so the page can't be used to walk through ids and
+          # collect names.
+          not Reviews.may_report?(socket.assigns.current_scope, resolved) ->
             {:noreply,
              socket
-             |> put_flash(:error, "Only vendors can report buyers.")
+             |> put_flash(:error, "We couldn't find that to report.")
              |> push_navigate(to: fallback)}
 
           true ->

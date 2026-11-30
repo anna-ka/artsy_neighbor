@@ -45,7 +45,7 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
     |> assign(:artist_review, artist_review)
     |> assign(:product_reviews_by_product, product_reviews_by_product)
     |> assign(:days_left, days_left)
-    |> assign(:page_title, "Sale to #{order.buyer_email}")
+    |> assign(:page_title, "Sale to #{order.buyer.username}")
   end
 
   def handle_event("delete_buyer_review", _params, socket) do
@@ -84,7 +84,7 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
           <%!-- Header: buyer + status --%>
           <div class="flex items-start justify-between gap-4">
             <div>
-              <h1 class="text-xl font-bold text-base-content">Sale to {@order.buyer_email}</h1>
+              <h1 class="text-xl font-bold text-base-content">Sale to {@order.buyer.username}</h1>
               <p class="text-xs text-base-content/50 mt-1">Placed {format_dt(@order.inserted_at)}</p>
               <.link
                 navigate={

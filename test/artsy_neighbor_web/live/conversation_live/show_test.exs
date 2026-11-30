@@ -35,6 +35,54 @@ defmodule ArtsyNeighborWeb.ConversationLive.ShowTest do
   end
 
   # ---------------------------------------------------------------------------
+  # Reporting the buyer
+  # ---------------------------------------------------------------------------
+
+  describe "report link" do
+    test "the vendor can report the buyer from the conversation", %{conn: conn} do
+      %{buyer: buyer, artist: artist, conv: conv} = setup_conversation()
+      seed_message(conv, buyer.id, :buyer, "Hello")
+      vendor_user = Repo.get!(ArtsyNeighbor.Accounts.User, artist.user_id)
+
+      conn = log_in_user(conn, vendor_user)
+      {:ok, live, _html} = live(conn, ~p"/messages/#{conv.id}")
+
+      live |> element("a", "Report a concern about this buyer") |> render_click()
+      {path, _flash} = assert_redirect(live)
+      assert String.starts_with?(path, "/flag/buyer/#{buyer.id}?")
+
+      # The report page opens (no order needed: the buyer wrote) and
+      # leads back to the conversation.
+      {:ok, _report, html} = live(conn, path)
+      assert html =~ buyer.username
+      assert html =~ ~s(href="/messages/#{conv.id}")
+      assert html =~ "Conversation"
+    end
+
+    test "no link while the buyer hasn't written; it appears with their first message", %{
+      conn: conn
+    } do
+      %{buyer: buyer, artist: artist, conv: conv} = setup_conversation()
+      vendor_user = Repo.get!(ArtsyNeighbor.Accounts.User, artist.user_id)
+
+      {:ok, live, html} = conn |> log_in_user(vendor_user) |> live(~p"/messages/#{conv.id}")
+      refute html =~ "Report a concern about this buyer"
+
+      # Sent by the buyer elsewhere; reaches this page as a broadcast.
+      seed_message(conv, buyer.id, :buyer, "Hello")
+      assert render(live) =~ "Report a concern about this buyer"
+    end
+
+    test "the buyer sees no such link", %{conn: conn} do
+      %{buyer: buyer, conv: conv} = setup_conversation()
+
+      {:ok, _live, html} = conn |> log_in_user(buyer) |> live(~p"/messages/#{conv.id}")
+
+      refute html =~ "Report a concern about this buyer"
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # Authorization
   # ---------------------------------------------------------------------------
 

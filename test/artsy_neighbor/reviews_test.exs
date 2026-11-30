@@ -1201,7 +1201,8 @@ defmodule ArtsyNeighbor.ReviewsTest do
       assert {:ok, resolved} = Reviews.resolve_subject("buyer", buyer.id)
       assert resolved.type == "buyer"
       assert resolved.record.id == buyer.id
-      assert resolved.display_name == buyer.email
+      # The username, never the email (audit S-5).
+      assert resolved.display_name == buyer.username
       assert resolved.owner_user_id == buyer.id
     end
 
@@ -1270,7 +1271,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
       assert {:ok, resolved} = Reviews.resolve_subject("buyer_review_of", review.id)
       assert resolved.type == "buyer_review_of"
       assert resolved.record.id == review.id
-      assert resolved.display_name == "Review of #{buyer.email}"
+      assert resolved.display_name == "Review of #{buyer.username}"
       assert resolved.owner_user_id == artist.user_id
     end
 
@@ -1302,8 +1303,177 @@ defmodule ArtsyNeighbor.ReviewsTest do
   end
 
   # ---------------------------------------------------------------------------
+  # may_report_buyer?/2 and may_report?/2 (who may open the report page)
+  # ---------------------------------------------------------------------------
+
+  describe "may_report_buyer?/2" do
+    # A buyer and an artist with a conversation between them.
+    defp buyer_and_artist do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      {:ok, conv} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+      %{buyer: buyer, artist: artist, conv: Repo.preload(conv, :artist)}
+    end
+
+    test "false when the buyer has neither ordered from nor written to the artist" do
+      %{buyer: buyer, artist: artist} = buyer_and_artist()
+      # Things that don't count: an order and a message with others.
+      order_fixture(%{buyer_id: buyer.id})
+      order_fixture(%{artist_id: artist.id})
+      other_artist = artist_fixture()
+      {:ok, other} = Conversations.find_or_create_conversation(buyer.id, other_artist.id)
+      other = Repo.preload(other, :artist)
+      {:ok, _} = Conversations.create_message_event(other, buyer.id, :buyer, "Hi")
+
+      refute Reviews.may_report_buyer?(artist.id, buyer.id)
+    end
+
+    test "true with an order from the buyer, in any status" do
+      %{buyer: buyer, artist: artist} = buyer_and_artist()
+      order_fixture(%{buyer_id: buyer.id, artist_id: artist.id, status: :cancelled})
+
+      assert Reviews.may_report_buyer?(artist.id, buyer.id)
+    end
+
+    test "true with a message from the buyer, but not with one from the vendor only" do
+      %{buyer: buyer, artist: artist, conv: conv} = buyer_and_artist()
+      {:ok, _} = Conversations.create_message_event(conv, artist.user_id, :vendor, "Hi")
+      refute Reviews.may_report_buyer?(artist.id, buyer.id)
+
+      {:ok, _} = Conversations.create_message_event(conv, buyer.id, :buyer, "Hello")
+      assert Reviews.may_report_buyer?(artist.id, buyer.id)
+    end
+
+    test "a message the buyer deleted still counts, in an archived conversation too" do
+      %{buyer: buyer, artist: artist, conv: conv} = buyer_and_artist()
+      {:ok, message} = Conversations.create_message_event(conv, buyer.id, :buyer, "Rude")
+      {:ok, _} = Conversations.soft_delete_event(message, buyer.id)
+      {:ok, _} = Conversations.soft_delete_conversation(conv)
+
+      assert Reviews.may_report_buyer?(artist.id, buyer.id)
+    end
+  end
+
+  describe "may_report?/2" do
+    # Whether `user` may report the subject of this type and id, as the
+    # report page asks it.
+    defp may?(user, type, id) do
+      {:ok, resolved} = Reviews.resolve_subject(type, id)
+      Reviews.may_report?(ArtsyNeighbor.Accounts.Scope.for_user(user), resolved)
+    end
+
+    test "an artist: anyone if public; if hidden, only someone who has dealt with them" do
+      public = artist_fixture()
+      hidden = artist_fixture(%{status: :inactive})
+      stranger = user_fixture()
+      buyer = user_fixture()
+      order_fixture(%{buyer_id: buyer.id, artist_id: hidden.id})
+      writer = user_fixture()
+      {:ok, _} = Conversations.find_or_create_conversation(writer.id, hidden.id)
+
+      assert may?(stranger, "vendor", public.id)
+      refute may?(stranger, "vendor", hidden.id)
+      assert may?(buyer, "vendor", hidden.id)
+      assert may?(writer, "vendor", hidden.id)
+    end
+
+    test "a buyer: never for someone without an artist profile" do
+      buyer = user_fixture()
+      stranger = user_fixture()
+
+      refute may?(stranger, "buyer", buyer.id)
+    end
+
+    test "a work: anyone if public; a draft only for someone who bought it" do
+      public = product_fixture()
+      draft = product_fixture(%{status: :draft})
+      stranger = user_fixture()
+      buyer = user_fixture()
+      order = order_fixture(%{buyer_id: buyer.id, artist_id: draft.artist_id})
+
+      Repo.insert!(%ArtsyNeighbor.Orders.OrderItem{
+        order_id: order.id,
+        product_id: draft.id,
+        quantity: 1,
+        unit_price: Decimal.new("10.00"),
+        product_title: draft.title
+      })
+
+      assert may?(stranger, "product", public.id)
+      refute may?(stranger, "product", draft.id)
+      assert may?(buyer, "product", draft.id)
+    end
+
+    test "a review of an artist: anyone once it is shown publicly; before, only the artist" do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      artist_user = Repo.get!(ArtsyNeighbor.Accounts.User, artist.user_id)
+      stranger = user_fixture()
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+
+      review =
+        vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
+
+      # Not public yet: the artist hasn't reviewed the buyer, and the
+      # 14 days aren't over.
+      refute may?(stranger, "vendor_review_of", review.id)
+      assert may?(artist_user, "vendor_review_of", review.id)
+
+      buyer_review_fixture(%{order_id: order.id, reviewer_id: artist.user_id, buyer_id: buyer.id})
+      assert may?(stranger, "vendor_review_of", review.id)
+
+      # A removed review: no one.
+      {:ok, _} = Reviews.soft_delete_vendor_review(review)
+      refute may?(stranger, "vendor_review_of", review.id)
+      refute may?(artist_user, "vendor_review_of", review.id)
+    end
+
+    test "a review of a work: anyone once shown publicly; before, only the artist" do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      artist_user = Repo.get!(ArtsyNeighbor.Accounts.User, artist.user_id)
+      product = product_fixture(%{artist_id: artist.id})
+      stranger = user_fixture()
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+
+      review =
+        product_review_fixture(%{
+          order_id: order.id,
+          reviewer_id: buyer.id,
+          product_id: product.id
+        })
+
+      refute may?(stranger, "product_review_of", review.id)
+      assert may?(artist_user, "product_review_of", review.id)
+
+      # Public once the two have reviewed each other.
+      vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
+      buyer_review_fixture(%{order_id: order.id, reviewer_id: artist.user_id, buyer_id: buyer.id})
+      assert may?(stranger, "product_review_of", review.id)
+    end
+
+    test "a review of a buyer (never public): only the buyer it is about" do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      stranger = user_fixture()
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+
+      review =
+        buyer_review_fixture(%{
+          order_id: order.id,
+          reviewer_id: artist.user_id,
+          buyer_id: buyer.id
+        })
+
+      assert may?(buyer, "buyer_review_of", review.id)
+      refute may?(stranger, "buyer_review_of", review.id)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # get_flags_for/2
   # ---------------------------------------------------------------------------
+
   describe "get_flags_for/2" do
     test "returns flags matching subject_type and subject_id" do
       reporter = user_fixture()

@@ -104,6 +104,128 @@ defmodule ArtsyNeighbor.Reviews do
     |> Repo.update()
   end
 
+  @doc """
+  True if a vendor (`artist_id`) may report this buyer: the buyer has
+  an order with the artist, or has ever sent the artist a message (a
+  buyer can harass without ordering). Both without a time limit. The
+  check exists so the report page can't be used to walk through user
+  ids; a report is only read by an admin, never acted on by itself.
+  """
+  def may_report_buyer?(artist_id, buyer_id) do
+    ArtsyNeighbor.Orders.artist_has_order_from_buyer?(artist_id, buyer_id) or
+      ArtsyNeighbor.Conversations.buyer_has_messaged_artist?(buyer_id, artist_id)
+  end
+
+  @doc """
+  True if the person in `scope` may report this subject (what
+  `resolve_subject/2` returned). The report page shows the subject's
+  name, so it must open only for something the person can already
+  see; otherwise anyone could walk through the ids and collect names
+  of hidden artists, draft works, or reviewed buyers. The page treats
+  `false` exactly like an id that doesn't exist.
+
+    * an artist — public (`:active`), or the person has an order or a
+      conversation with them
+    * a buyer — the person is a vendor the buyer has dealt with
+      (`may_report_buyer?/2`)
+    * a work — public, or the person has bought it
+    * a review of an artist or of a work — shown publicly, or the
+      person is the artist it's about
+    * a review of a buyer (never shown publicly) — the person is the
+      buyer it's about
+
+  Reporting oneself is refused separately, by the page.
+  """
+  def may_report?(%{user: user}, %{type: "vendor", record: artist}) do
+    artist.status == :active or dealt_with_artist?(user.id, artist.id)
+  end
+
+  def may_report?(%{artist: nil}, %{type: "buyer"}), do: false
+
+  def may_report?(%{artist: artist}, %{type: "buyer", record: buyer}) do
+    may_report_buyer?(artist.id, buyer.id)
+  end
+
+  def may_report?(%{user: user}, %{type: "product", record: product}) do
+    product_public?(product.id) or bought_product?(user.id, product.id)
+  end
+
+  def may_report?(%{user: user}, %{type: "vendor_review_of", record: review}) do
+    cond do
+      review.status != :active -> false
+      review.artist.user_id == user.id -> true
+      true -> review.artist.status == :active and vendor_review_public?(review.id)
+    end
+  end
+
+  def may_report?(%{user: user}, %{type: "product_review_of", record: review}) do
+    cond do
+      review.status != :active ->
+        false
+
+      artist_user_id_of_product(review.product_id) == user.id ->
+        true
+
+      true ->
+        product_public?(review.product_id) and
+          product_review_public?(review.product_id, review.id)
+    end
+  end
+
+  def may_report?(%{user: user}, %{type: "buyer_review_of", record: review}) do
+    review.status == :active and review.buyer_id == user.id
+  end
+
+  def may_report?(_scope, _resolved), do: false
+
+  # The person has an order with the artist, or a conversation with
+  # them as the buyer.
+  defp dealt_with_artist?(user_id, artist_id) do
+    ArtsyNeighbor.Orders.artist_has_order_from_buyer?(artist_id, user_id) or
+      Repo.exists?(
+        from(c in ArtsyNeighbor.Conversations.Conversation,
+          where: c.buyer_id == ^user_id and c.artist_id == ^artist_id
+        )
+      )
+  end
+
+  # Shown to the public: see Products.only_available/1.
+  defp product_public?(product_id) do
+    from(p in ArtsyNeighbor.Products.Product, where: p.id == ^product_id)
+    |> ArtsyNeighbor.Products.only_available()
+    |> Repo.exists?()
+  end
+
+  # The person has the work in one of their orders (in any status).
+  defp bought_product?(user_id, product_id) do
+    from(item in ArtsyNeighbor.Orders.OrderItem,
+      join: o in ArtsyNeighbor.Orders.Order,
+      on: o.id == item.order_id,
+      where: item.product_id == ^product_id and o.buyer_id == ^user_id
+    )
+    |> Repo.exists?()
+  end
+
+  defp artist_user_id_of_product(product_id) do
+    from(p in ArtsyNeighbor.Products.Product,
+      join: a in ArtsyNeighbor.Artists.Artist,
+      on: a.id == p.artist_id,
+      where: p.id == ^product_id,
+      select: a.user_id
+    )
+    |> Repo.one()
+  end
+
+  defp vendor_review_public?(review_id) do
+    from(vr in all_visible_vendor_reviews(), where: vr.id == ^review_id)
+    |> Repo.exists?()
+  end
+
+  defp product_review_public?(product_id, review_id) do
+    from(pr in visible_product_reviews(product_id), where: pr.id == ^review_id)
+    |> Repo.exists?()
+  end
+
   def create_flag(attrs) do
     %Flag{}
     |> Flag.changeset(attrs)
@@ -394,7 +516,7 @@ defmodule ArtsyNeighbor.Reviews do
   def resolve_subject("buyer", id) do
     with {:ok, id} <- parse_id(id),
          %ArtsyNeighbor.Accounts.User{} = user <- Repo.get(ArtsyNeighbor.Accounts.User, id) do
-      {:ok, %{type: "buyer", record: user, display_name: user.email, owner_user_id: user.id}}
+      {:ok, %{type: "buyer", record: user, display_name: user.username, owner_user_id: user.id}}
     else
       nil -> {:error, :not_found}
       :error -> {:error, :invalid_id}
@@ -443,7 +565,7 @@ defmodule ArtsyNeighbor.Reviews do
        %{
          type: "buyer_review_of",
          record: review,
-         display_name: "Review of #{review.buyer.email}",
+         display_name: "Review of #{review.buyer.username}",
          owner_user_id: review.reviewer_id
        }}
     else

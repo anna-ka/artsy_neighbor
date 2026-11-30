@@ -786,6 +786,52 @@ which is mechanical and done once, up front.
           once can make two orders.
           NEXT: audit step 6 (S-5 to S-9, privacy leaks and missing
           limits, before testers).
+   - *Audit step 6, S-5 to S-9 (started 2026-11-30).* Her decisions:
+     four commits, in this order.
+     1. S-5 + S-7: vendors see a buyer's **username** everywhere
+        (dashboard, sales list, sale page, review-request email); the
+        email stays for the platform's own use. The report page names
+        a buyer by username, and `/flag/buyer/:id` works only for a
+        vendor who has an order from that buyer **or has ever had a
+        message from them** (her change: one can harass without
+        ordering; no time limit; deleted messages count), with a
+        report link in the vendor's view of a conversation too.
+        *Done 2026-11-30:* the username is read from the buyer's row
+        (preloaded), not copied onto the order, so the future "forget
+        me" (#9) blanks it everywhere. `Order.buyer_email` is still
+        saved, for the platform's use only. Anyone else opening
+        `/flag/buyer/:id` gets "We couldn't find that to report." (as
+        for an id that doesn't exist). The rule is
+        `Reviews.may_report_buyer?/2`. Tests:
+        `buyer_privacy_test.exs`, `flag_live/new_test.exs`,
+        `reviews_test.exs`, `conversation_live/show_test.exs`.
+        From her /code-review (fixed in the same commit): every kind
+        of report subject now has a "may this person report it" rule
+        (`Reviews.may_report?/2`: a hidden artist, a draft work or a
+        review not yet public opens only for someone who can already
+        see it), since the page's title alone leaked names; the
+        conversation's report link shows only when the page will
+        open (and appears with the buyer's first message); both
+        review-request emails go to the current address from the
+        user row; the dashboard's 3 recent sales are limited in SQL
+        (`Orders.list_recent_orders_for_artist/2`). Next, agreed: stop
+        copying `buyer_email`/`vendor_email` onto orders and drop the
+        two columns (own small commit; nothing reads them now).
+     2. S-9: at most **10 photos per work** and **10 per artist
+        profile**, checked in the context before a row is made, and
+        shown in the form.
+     3. S-8: a `:removed` artist is shut out of `/vendor` (a plain
+        "your profile has been removed, please contact us" page).
+        Removing an artist also **cancels their open orders**, with a
+        system message to each buyer (not undone by a restore).
+        Non-`:active` users can't log in and their sessions end; an
+        `Accounts` function to suspend/remove a user (console for
+        now, admin button in step 4).
+     4. S-6: rate limits with the **Hammer** library (ETS, fine for
+        one Fly machine; client IP from `fly-client-ip`): log-in
+        attempts and login emails per address and per IP,
+        registrations per IP, messages / reports / new conversations
+        per user, and **100 photos per account per hour**.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`
@@ -1196,6 +1242,36 @@ working on the code should keep in mind.
    `SampleData.remove_all/0` locks sample accounts the only way that
    works now: a random password nobody knows plus deleting their
    sessions (it also sets `:removed`, ready for when status counts).
+   **Points to settle before building it (added 2026-11-30; her
+   reading to do first).** Her preference: forget as little as
+   possible while complying with the law. Likely shape: one
+   `Accounts.forget_user/1` (name to be decided) that does all of it.
+   - **Links survive.** Orders, reviews, flags and conversations point
+     to the user by id (`buyer_id`, `reviewer_id`, ...), not by
+     username, so keeping the `users` row keeps every link.
+   - **The username can't just be emptied:** it is `null: false` and
+     unique. Replace it with something made from the id (e.g.
+     `former_member_1234`), or show "a former member" for a
+     `:removed` user. Pages read the username from the user's row
+     (since audit S-7, 2026-11-30), so replacing it there is enough.
+   - **Copies on orders:** each order also stores `buyer_email`,
+     `vendor_email` and `artist_name`, copied when it was placed.
+     Blank them on the person's orders too, or stop storing them
+     (vendors no longer see `buyer_email`; it's used only for the
+     review-request email, which could read the user's row instead).
+   - **What the person wrote:** messages, reviews, report texts. The
+     hardest part: the other person in a conversation has a stake in
+     it, and artist reviews are public. Options range from keeping
+     the text under "a former member" to removing the text.
+   - **A vendor's profile:** the artist name, bio and photos are
+     personal data too. Forgetting a vendor probably means
+     `soft_delete_artist/1` plus deleting their photo files (and
+     their works' photos?).
+   - **Legal reading:** PIPEDA allows keeping what is still needed
+     for a legitimate purpose (e.g. records of sales) and deleting or
+     anonymizing the rest; Quebec's Law 25 adds stronger rights to
+     have data removed. The question to settle: which fields are
+     needed for what, and for how long.
 10. **Test real outgoing mail** — dev uses `Swoosh.Adapters.Local`
     (`/dev/mailbox`), so no mail has ever actually been delivered. Once a
     real adapter/staging exists, verify registration, login, and
