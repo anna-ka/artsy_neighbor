@@ -5,7 +5,10 @@ defmodule ArtsyNeighborWeb.OrderLive.CompleteTest do
   Its two buttons (Complete, Cancel) must act on the order as it is when
   the button is pressed, not as it was when the page opened: the vendor
   may have cancelled the order meanwhile, or the buyer completed it in
-  another tab (code review of 2026-11-23).
+  another tab (code review of 2026-11-23). And Complete only completes
+  the order the page shows: if the vendor changed its items since, the
+  page shows the order as it is now and the buyer presses again (audit
+  C-7).
   """
 
   use ArtsyNeighborWeb.ConnCase
@@ -76,8 +79,6 @@ defmodule ArtsyNeighborWeb.OrderLive.CompleteTest do
     %{order: order, buyer: buyer, buyer_scope: buyer_scope} = confirmed_order()
     view = open_page(buyer, order)
 
-    # complete_pickup/3 needs the order with its artist, as get_order!/1
-    # loads it.
     fresh = Orders.get_order!(order.id)
     {:ok, _} = Orders.complete_pickup(buyer_scope, fresh, fresh.complete_token)
 
@@ -85,6 +86,30 @@ defmodule ArtsyNeighborWeb.OrderLive.CompleteTest do
     {_path, flash} = assert_redirect(view)
 
     assert flash["error"] =~ "This order has changed (status: completed)"
+    assert Orders.get_order!(order.id).status == :completed
+  end
+
+  # Audit C-7: the page shows the order as it was when it opened, so
+  # if the vendor changes it meanwhile, Complete must not complete what
+  # the buyer hasn't seen.
+  test "Complete does nothing if the order changed after the page opened, and shows it as it is now" do
+    %{order: order, buyer: buyer, vendor_scope: vendor_scope} = confirmed_order()
+    view = open_page(buyer, order)
+
+    extra = product_fixture(artist_id: order.artist_id, price: "20.00")
+    {:ok, changed} = Orders.add_item_to_order(vendor_scope, order, extra)
+
+    html = view |> element("[phx-click='complete_pickup']") |> render_click()
+
+    assert html =~ "The order has changed since this page opened"
+    assert html =~ extra.title
+    assert html =~ "Complete purchase — CA$#{Decimal.to_string(changed.total)}"
+    assert Orders.get_order!(order.id).status == :confirmed
+
+    # Pressed again, now that the new order is on screen, it completes.
+    assert {:error, {:live_redirect, _}} =
+             view |> element("[phx-click='complete_pickup']") |> render_click()
+
     assert Orders.get_order!(order.id).status == :completed
   end
 end

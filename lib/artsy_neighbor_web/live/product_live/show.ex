@@ -188,7 +188,7 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
           Orders.create_order(scope, conversation, [%{product: product, quantity: 1}])
 
         order ->
-          Orders.add_item_to_order(scope, order, product)
+          add_or_start_order(scope, conversation, order, product)
       end
 
     case result do
@@ -212,6 +212,20 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Something went wrong. Please try again.")}
+    end
+  end
+
+  # Adds the work to the buyer's open order. If that order stopped being
+  # open between looking it up and adding to it (the vendor cancelled it
+  # at that moment: :wrong_state, or it was deleted: :not_found), starts
+  # a new order instead, as if there had been no open order.
+  defp add_or_start_order(scope, conversation, order, product) do
+    case Orders.add_item_to_order(scope, order, product) do
+      {:error, reason} when reason in [:wrong_state, :not_found] ->
+        Orders.create_order(scope, conversation, [%{product: product, quantity: 1}])
+
+      result ->
+        result
     end
   end
 

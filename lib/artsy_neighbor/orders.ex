@@ -240,14 +240,124 @@ defmodule ArtsyNeighbor.Orders do
     end
   end
 
+  # ---------------------------------------------------------------------------
+  # One change at a time (audit C-6)
+  #
+  # Buyer and vendor often look at the same order at the same moment
+  # (both on their phones at the pick-up), and both may press a button.
+  # So every change to an existing order goes through with_locked_order/4,
+  # which
+  #
+  #   1. locks the order's row (SELECT ... FOR UPDATE) as the first step
+  #      of the change's transaction. A second change to the same order
+  #      waits there until the first one has finished;
+  #   2. reads the order and its items again after taking the lock, and
+  #      hands that to the change. The change decides from it, never from
+  #      the struct the page passed in, which may be stale: an order that
+  #      was cancelled or completed meanwhile gives {:error, :wrong_state}.
+  #      The role is checked on the locked row too;
+  #   3. tells the conversation pages and inboxes about the change only
+  #      after the transaction has committed, so nobody hears about a
+  #      change that was then undone.
+  #
+  # The works an item refers to are read without a lock: if the vendor
+  # pauses a work at the moment someone adds it, the result is the same as
+  # if the work had been added a moment earlier, which is allowed.
+  #
+  # Deadlocks: saving item rows also takes a light lock on each work they
+  # point to (Postgres does that for every foreign key). An admin
+  # hard-deleting one of those works, or their artist, at that very moment
+  # can end up waiting for this change while this change waits for the
+  # delete. Postgres notices such a circle and undoes one of the two. If it
+  # undoes the order change, with_locked_order/4 returns {:error, :busy}
+  # and the person can simply try again (instead of the page crashing).
+  # Hard deletes are admin/testing-only, so this should be very rare.
+  # ---------------------------------------------------------------------------
+
+  # Runs `change` on the order as it is now, locked until the transaction
+  # ends, if the caller's role on it is one of allowed_roles.
+  #
+  # `change` gets the locked order (with its items) and the caller's role.
+  # It returns {:ok, %{order: order, event: event}}, the changed order and
+  # the conversation event that records the change, or {:error, reason},
+  # which undoes everything it wrote.
+  #
+  # Returns what `change` returned, after announcing the event; or
+  # {:error, :not_found} if the order no longer exists,
+  # {:error, :unauthorized}, or {:error, :busy} after a deadlock.
+  defp with_locked_order(scope, order_id, allowed_roles, change) do
+    case locked_transaction(scope, order_id, allowed_roles, change) do
+      {:ok, %{event: event}} = result ->
+        announce_order_event(event)
+        result
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # The transaction part of with_locked_order/4, kept apart so that only
+  # the transaction is inside the `rescue` (not the announcement after it).
+  defp locked_transaction(scope, order_id, allowed_roles, change) do
+    Repo.transact(fn ->
+      case lock_order(order_id) do
+        nil ->
+          {:error, :not_found}
+
+        locked ->
+          with {:ok, role} <- authorize(scope, locked, allowed_roles) do
+            change.(Repo.preload(locked, :items), role)
+          end
+      end
+    end)
+  rescue
+    # Postgres undid this change to break a deadlock (see "Deadlocks"
+    # above). Everything it wrote is already undone; any other database
+    # error is raised again as before.
+    error in Postgrex.Error ->
+      case error.postgres do
+        %{code: :deadlock_detected} ->
+          Logger.warning("[Orders] change to order #{order_id} undone after a deadlock")
+          {:error, :busy}
+
+        _ ->
+          reraise error, __STACKTRACE__
+      end
+  end
+
+  # Locks the order's row until the surrounding transaction ends and
+  # returns the order as it is now, or nil if it no longer exists.
+  defp lock_order(order_id) do
+    Order
+    |> where([o], o.id == ^order_id)
+    |> lock("FOR UPDATE")
+    |> Repo.one()
+  end
+
+  # Saves the conversation event that records a change to `order`.
+  # attrs holds the rest: actor_type, to_status, body, and from_status
+  # where there is one.
+  defp insert_order_event(%Order{} = order, attrs) do
+    event_attrs =
+      Map.merge(%{conversation_id: order.conversation_id, order_id: order.id}, attrs)
+
+    %ConversationEvent{event_type: :status_change}
+    |> ConversationEvent.status_change_changeset(event_attrs)
+    |> Repo.insert()
+  end
+
   @doc """
   Vendor confirms the order. Generates a pickup token and posts a system event.
-  Only works when the order is in :requested state.
+  Only works when the order is in :requested state ({:error, :wrong_state}
+  otherwise, e.g. if it was confirmed or cancelled meanwhile).
   Only the order's vendor can confirm it; {:error, :unauthorized} otherwise.
   """
   def confirm_order(scope, %Order{} = order) do
-    with {:ok, _role} <- authorize(scope, order, [:vendor]) do
-      do_confirm_order(order)
+    with {:ok, %{order: confirmed}} <-
+           with_locked_order(scope, order.id, [:vendor], fn locked, _role ->
+             do_confirm_order(locked)
+           end) do
+      {:ok, confirmed}
     end
   end
 
@@ -255,36 +365,23 @@ defmodule ArtsyNeighbor.Orders do
     token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-    Multi.new()
-    |> Multi.update(
-      :order,
+    changeset =
       Order.changeset(order, %{
         status: :confirmed,
         complete_token: token,
         complete_token_at: now
       })
-    )
-    |> Multi.run(:event, fn _repo, %{order: updated_order} ->
-      %ConversationEvent{event_type: :status_change}
-      |> ConversationEvent.status_change_changeset(%{
-        conversation_id: updated_order.conversation_id,
-        actor_type: :vendor,
-        order_id: updated_order.id,
-        from_status: "requested",
-        to_status: "confirmed",
-        body:
-          "Order confirmed — CA$#{updated_order.total}. I'll send you the pickup link when you're ready."
-      })
-      |> Repo.insert()
-    end)
-    |> Repo.transaction()
-    |> case do
-      {:ok, %{order: order, event: event}} ->
-        announce_order_event(event)
-        {:ok, order}
 
-      {:error, _step, reason, _changes} ->
-        {:error, reason}
+    with {:ok, confirmed} <- Repo.update(changeset),
+         {:ok, event} <-
+           insert_order_event(confirmed, %{
+             actor_type: :vendor,
+             from_status: "requested",
+             to_status: "confirmed",
+             body:
+               "Order confirmed — CA$#{confirmed.total}. I'll send you the pickup link when you're ready."
+           }) do
+      {:ok, %{order: confirmed, event: event}}
     end
   end
 
@@ -293,79 +390,70 @@ defmodule ArtsyNeighbor.Orders do
   @doc """
   Buyer completes the pickup by providing the token from the vendor.
   Uses constant-time comparison to prevent timing attacks.
+
+  order_seen is the order as the buyer saw it on the complete-purchase
+  page, with its items loaded (as get_order!/1 returns it). Its id says
+  which order to complete, and its items and total are what the buyer
+  agreed to. If the order now holds different works, quantities or
+  prices, or has a different total (the vendor changed it after the page
+  opened), nothing is done and {:error, :order_changed} is returned, so
+  the page can show the order as it is now and ask again (audit C-7).
+
   Only the order's buyer can complete it; {:error, :unauthorized} otherwise.
+  Also returns {:error, :invalid_token} for a wrong token, and
+  {:error, :wrong_state} if the order is no longer :confirmed.
   """
-  def complete_pickup(scope, %Order{} = order, token) do
-    with {:ok, _role} <- authorize(scope, order, [:buyer]) do
-      do_complete_pickup(order, token)
+  def complete_pickup(scope, %Order{} = order_seen, token) do
+    result =
+      with_locked_order(scope, order_seen.id, [:buyer], fn locked, _role ->
+        do_complete_pickup(locked, token, order_seen)
+      end)
+
+    case result do
+      {:ok, %{order: completed}} ->
+        # Review messages and emails are sent after the commit. A failure
+        # here should not undo a completed order. The emails never crash
+        # (a failed one is logged by Mailer.send_email/3), so the buyer
+        # still sees the completed order.
+        send_review_requests(completed)
+        {:ok, completed}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
-  defp do_complete_pickup(%Order{complete_token: nil}, _token), do: {:error, :invalid_token}
+  # `order` is the locked order, as it is now; `order_seen` is the one the
+  # buyer saw.
+  defp do_complete_pickup(%Order{complete_token: nil}, _token, _order_seen),
+    do: {:error, :invalid_token}
 
-  defp do_complete_pickup(%Order{status: :confirmed, delivery_method: :pickup} = order, token) do
-    if Plug.Crypto.secure_compare(order.complete_token, token) do
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-      base_url = ArtsyNeighborWeb.Endpoint.url()
-      buyer_review_url = "#{base_url}/orders/#{order.id}/review/vendor"
-      vendor_review_url = "#{base_url}/vendor/orders/#{order.id}/review/buyer"
+  defp do_complete_pickup(
+         %Order{status: :confirmed, delivery_method: :pickup} = order,
+         token,
+         order_seen
+       ) do
+    cond do
+      not Plug.Crypto.secure_compare(order.complete_token, token) ->
+        {:error, :invalid_token}
 
-      # Capture user IDs now — the Multi returns the bare updated order struct
-      # without preloads, so we cannot reliably read order.artist.user_id after.
-      buyer_user_id = order.buyer_id
-      vendor_user_id = order.artist.user_id
+      contents(order) != contents(order_seen) ->
+        {:error, :order_changed}
 
-      result =
-        Multi.new()
-        |> Multi.update(:order, Order.changeset(order, %{status: :completed, completed_at: now}))
-        |> Multi.run(:event, fn _repo, %{order: updated_order} ->
-          %ConversationEvent{event_type: :status_change}
-          |> ConversationEvent.status_change_changeset(%{
-            conversation_id: updated_order.conversation_id,
-            actor_type: :buyer,
-            order_id: updated_order.id,
-            from_status: "confirmed",
-            to_status: "completed",
-            body: "Pickup completed — thank you!"
-          })
-          |> Repo.insert()
-        end)
-        |> Repo.transaction()
+      true ->
+        now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-      case result do
-        {:ok, %{order: completed_order}} ->
-          # Review messages and emails are sent outside the transaction.
-          # A failure here should not roll back a successfully completed order.
-          # The emails never crash (a failed one is logged by
-          # Mailer.send_email/3), so the buyer still sees the completed order.
-          send_review_request_messages(
-            buyer_user_id,
-            vendor_user_id,
-            buyer_review_url,
-            vendor_review_url
-          )
-
-          ReviewNotifier.deliver_review_request_buyer(
-            completed_order.id,
-            completed_order.buyer_email,
-            completed_order.artist_name,
-            buyer_review_url
-          )
-
-          ReviewNotifier.deliver_review_request_vendor(
-            completed_order.id,
-            completed_order.vendor_email,
-            completed_order.buyer_email,
-            vendor_review_url
-          )
-
-          {:ok, completed_order}
-
-        {:error, _step, reason, _changes} ->
-          {:error, reason}
-      end
-    else
-      {:error, :invalid_token}
+        with {:ok, completed} <-
+               Repo.update(Order.changeset(order, %{status: :completed, completed_at: now})),
+             {:ok, event} <-
+               insert_order_event(completed, %{
+                 actor_type: :buyer,
+                 from_status: "confirmed",
+                 to_status: "completed",
+                 body: "Pickup completed — thank you!"
+               }) do
+          {:ok, %{order: completed, event: event}}
+        end
     end
   end
 
@@ -374,7 +462,56 @@ defmodule ArtsyNeighbor.Orders do
   # :confirmed delivery order lands here and gets :wrong_state rather than
   # silently doing nothing. Build a real delivery-completion clause above
   # this one when that feature is implemented.
-  defp do_complete_pickup(%Order{}, _token), do: {:error, :wrong_state}
+  defp do_complete_pickup(%Order{}, _token, _order_seen), do: {:error, :wrong_state}
+
+  # What the buyer agrees to when completing: the order's items as a
+  # sorted list of {work, quantity, price}, and its total. Two orders with
+  # the same contents give equal values, whatever the order of their item
+  # rows. Decimal.normalize/1 writes each amount one way only (50.00 and
+  # 50.0 both become the same value), so they can be compared with ==.
+  # The order's items must be loaded.
+  defp contents(%Order{items: items, total: total}) when is_list(items) do
+    item_list =
+      items
+      |> Enum.map(fn item ->
+        {item.product_id, item.quantity, Decimal.normalize(item.unit_price)}
+      end)
+      |> Enum.sort()
+
+    {item_list, Decimal.normalize(total)}
+  end
+
+  # Asks buyer and vendor of a just-completed order for their reviews: a
+  # message in each one's system inbox, and an email to each.
+  defp send_review_requests(%Order{} = order) do
+    base_url = ArtsyNeighborWeb.Endpoint.url()
+    buyer_review_url = "#{base_url}/orders/#{order.id}/review/vendor"
+    vendor_review_url = "#{base_url}/vendor/orders/#{order.id}/review/buyer"
+
+    vendor_user_id =
+      Repo.one(from(a in Artist, where: a.id == ^order.artist_id, select: a.user_id))
+
+    send_review_request_messages(
+      order.buyer_id,
+      vendor_user_id,
+      buyer_review_url,
+      vendor_review_url
+    )
+
+    ReviewNotifier.deliver_review_request_buyer(
+      order.id,
+      order.buyer_email,
+      order.artist_name,
+      buyer_review_url
+    )
+
+    ReviewNotifier.deliver_review_request_vendor(
+      order.id,
+      order.vendor_email,
+      order.buyer_email,
+      vendor_review_url
+    )
+  end
 
   # Posts a private review-request message to each party's system inbox.
   # System conversations are created on demand if the user doesn't have one yet.
@@ -418,6 +555,7 @@ defmodule ArtsyNeighbor.Orders do
   The order's buyer or vendor can do this (either can add items in person).
   Returns
   - {:error, :unauthorized} for anyone else,
+  - {:error, :wrong_state} if the order is no longer open,
   - {:error, :wrong_artist} if the work isn't by the order's artist,
   - {:error, :not_available} if the work isn't for sale
     (Products.for_sale?/1; the vendor can't add a draft, paused or
@@ -427,21 +565,18 @@ defmodule ArtsyNeighbor.Orders do
     OrderItem.max_quantity/0 of it.
   """
   def add_item_to_order(scope, %Order{} = order, product) do
-    with {:ok, role} <- authorize(scope, order, [:buyer, :vendor]) do
-      do_add_item_to_order(order, product, role)
+    with {:ok, %{order: changed}} <-
+           with_locked_order(scope, order.id, [:buyer, :vendor], fn locked, role ->
+             do_add_item_to_order(locked, product, role)
+           end) do
+      {:ok, changed}
     end
   end
 
+  # `order` is the locked order, with its items as they are now
+  # (with_locked_order/4).
   defp do_add_item_to_order(%Order{status: status} = order, product, role)
        when status in [:requested, :confirmed] do
-    # force: true — do_amend deletes and reinserts every OrderItem row on any
-    # amendment, so a caller holding an order struct from a *previous*
-    # mutation would otherwise have its (already "loaded") :items silently
-    # skipped by preload, and this function would compute specs from
-    # stale/deleted item rows. Callers should still prefer re-fetching via
-    # get_order!/1 between actions (as the LiveViews do); this guards the
-    # cases where they don't.
-    order = Repo.preload(order, :items, force: true)
     already_in_order = Enum.find(order.items, fn item -> item.product_id == product.id end)
 
     cond do
@@ -495,19 +630,24 @@ defmodule ArtsyNeighbor.Orders do
   Removes one unit of an order item (decrements quantity, or removes the line
   entirely if quantity is 1). Cancels the whole order if no items remain.
   The order's buyer or vendor, or an admin, can do this;
-  {:error, :unauthorized} for anyone else.
+  {:error, :unauthorized} for anyone else. {:error, :wrong_state} if the
+  order is no longer open, {:error, :not_found} if the item is no longer
+  in it.
   """
   def remove_order_item(scope, %Order{} = order, order_item_id) do
-    with {:ok, role} <- authorize(scope, order, [:buyer, :vendor, :admin]) do
-      do_remove_order_item(order, order_item_id, role)
+    with {:ok, %{order: changed}} <-
+           with_locked_order(scope, order.id, [:buyer, :vendor, :admin], fn locked, role ->
+             do_remove_order_item(locked, order_item_id, role)
+           end) do
+      {:ok, changed}
     end
   end
 
+  # `order` is the locked order, with its items as they are now
+  # (with_locked_order/4).
   defp do_remove_order_item(%Order{status: status} = order, order_item_id, role)
        when status in [:requested, :confirmed] do
-    order = Repo.preload(order, :items, force: true)
-
-    case Enum.find(order.items, &(&1.id == order_item_id)) do
+    case Enum.find(order.items, fn item -> item.id == order_item_id end) do
       nil ->
         {:error, :not_found}
 
@@ -530,7 +670,10 @@ defmodule ArtsyNeighbor.Orders do
             "#{actor_label(role)} decremented quantity of #{item.product_title} to #{new_qty}. New total: CA$#{total}"
           )
         else
-          specs = order.items |> Enum.reject(&(&1.id == order_item_id)) |> to_specs()
+          specs =
+            order.items
+            |> Enum.reject(fn i -> i.id == order_item_id end)
+            |> to_specs()
 
           if Enum.empty?(specs) do
             do_cancel_order(order, role)
@@ -554,6 +697,8 @@ defmodule ArtsyNeighbor.Orders do
   Increments the quantity of an existing order item by 1, keeping the snapshot price.
   The order's buyer or vendor can do this. Returns
   - {:error, :unauthorized} for anyone else,
+  - {:error, :wrong_state} if the order is no longer open,
+  - {:error, :not_found} if the item is no longer in the order,
   - {:error, :unique_work} if the item is a one-of-a-kind work (there is
     only one of it, so its quantity stays 1),
   - {:error, :not_available} if the work is no longer for sale (it can
@@ -562,17 +707,22 @@ defmodule ArtsyNeighbor.Orders do
     OrderItem.max_quantity/0 of it.
   """
   def increment_order_item(scope, %Order{} = order, order_item_id) do
-    with {:ok, role} <- authorize(scope, order, [:buyer, :vendor]) do
-      do_increment_order_item(order, order_item_id, role)
+    with {:ok, %{order: changed}} <-
+           with_locked_order(scope, order.id, [:buyer, :vendor], fn locked, role ->
+             do_increment_order_item(locked, order_item_id, role)
+           end) do
+      {:ok, changed}
     end
   end
 
+  # `order` is the locked order, with its items as they are now
+  # (with_locked_order/4).
   defp do_increment_order_item(%Order{status: status} = order, order_item_id, role)
        when status in [:requested, :confirmed] do
     # The items' products too, to see whether a work is one of a kind.
-    order = Repo.preload(order, [items: :product], force: true)
+    order = Repo.preload(order, items: :product)
 
-    case Enum.find(order.items, &(&1.id == order_item_id)) do
+    case Enum.find(order.items, fn item -> item.id == order_item_id end) do
       nil ->
         {:error, :not_found}
 
@@ -618,19 +768,23 @@ defmodule ArtsyNeighbor.Orders do
   {:error, :unauthorized} for anyone else.
   Posts a system ConversationEvent recording who cancelled.
   Only allowed while the order is still open (:requested or :confirmed) —
-  a :completed order cannot be retroactively cancelled.
+  a :completed order cannot be retroactively cancelled
+  ({:error, :wrong_state}, also when it was completed a moment ago).
   """
   def cancel_order(scope, %Order{} = order) do
-    with {:ok, role} <- authorize(scope, order, [:buyer, :vendor, :admin]) do
-      do_cancel_order(order, role)
+    with {:ok, %{order: cancelled}} <-
+           with_locked_order(scope, order.id, [:buyer, :vendor, :admin], fn locked, role ->
+             do_cancel_order(locked, role)
+           end) do
+      {:ok, cancelled}
     end
   end
 
-  # Also used by do_remove_order_item/3 when the last item goes.
+  # `order` is the locked order, with its items as they are now
+  # (with_locked_order/4). Also used by do_remove_order_item/3 when the
+  # last item goes.
   defp do_cancel_order(%Order{status: status} = order, role)
        when status in [:requested, :confirmed] do
-    order = Repo.preload(order, :items, force: true)
-
     item_summary =
       case order.items do
         [%{product_title: title, quantity: 1}] -> title
@@ -638,28 +792,16 @@ defmodule ArtsyNeighbor.Orders do
         items -> "#{length(items)} items"
       end
 
-    Multi.new()
-    |> Multi.update(:order, Order.changeset(order, %{status: :cancelled}))
-    |> Multi.run(:event, fn _repo, %{order: updated_order} ->
-      %ConversationEvent{event_type: :status_change}
-      |> ConversationEvent.status_change_changeset(%{
-        conversation_id: updated_order.conversation_id,
-        actor_type: event_actor_type(role),
-        order_id: updated_order.id,
-        from_status: to_string(order.status),
-        to_status: "cancelled",
-        body: "#{actor_label(role)} cancelled the order for #{item_summary} — CA$#{order.total}"
-      })
-      |> Repo.insert()
-    end)
-    |> Repo.transaction()
-    |> case do
-      {:ok, %{order: order, event: event}} ->
-        announce_order_event(event)
-        {:ok, order}
-
-      {:error, _step, reason, _changes} ->
-        {:error, reason}
+    with {:ok, cancelled} <- Repo.update(Order.changeset(order, %{status: :cancelled})),
+         {:ok, event} <-
+           insert_order_event(cancelled, %{
+             actor_type: event_actor_type(role),
+             from_status: to_string(order.status),
+             to_status: "cancelled",
+             body:
+               "#{actor_label(role)} cancelled the order for #{item_summary} — CA$#{order.total}"
+           }) do
+      {:ok, %{order: cancelled, event: event}}
     end
   end
 
@@ -671,11 +813,16 @@ defmodule ArtsyNeighbor.Orders do
   details is a map with keys: date, time, address, instructions, completion_url.
   date and time may be blank — some vendors/buyers agree on a time informally
   in chat rather than through this form.
+  Returns {:ok, event} (the posted event, not the order).
   Only the order's vendor can do this; {:error, :unauthorized} otherwise.
+  {:error, :wrong_state} if the order is no longer :confirmed.
   """
   def schedule_pickup(scope, %Order{} = order, details) do
-    with {:ok, _role} <- authorize(scope, order, [:vendor]) do
-      do_schedule_pickup(order, details)
+    with {:ok, %{event: event}} <-
+           with_locked_order(scope, order.id, [:vendor], fn locked, _role ->
+             do_schedule_pickup(locked, details)
+           end) do
+      {:ok, event}
     end
   end
 
@@ -711,9 +858,7 @@ defmodule ArtsyNeighbor.Orders do
     ⚠️ Only click the link when you have received your item and are ready to complete the transaction.
     """
 
-    Multi.new()
-    |> Multi.update(
-      :order,
+    changeset =
       Order.changeset(order, %{
         pickup_date: if(date == "", do: nil, else: date),
         pickup_time: if(time == "", do: nil, else: time),
@@ -721,26 +866,15 @@ defmodule ArtsyNeighbor.Orders do
         pickup_instructions: if(instructions == "", do: nil, else: instructions),
         pickup_scheduled_at: now
       })
-    )
-    |> Multi.run(:event, fn _repo, %{order: updated_order} ->
-      %ConversationEvent{event_type: :status_change}
-      |> ConversationEvent.status_change_changeset(%{
-        conversation_id: updated_order.conversation_id,
-        actor_type: :vendor,
-        order_id: updated_order.id,
-        to_status: "confirmed",
-        body: String.trim(body)
-      })
-      |> Repo.insert()
-    end)
-    |> Repo.transaction()
-    |> case do
-      {:ok, %{event: event}} ->
-        announce_order_event(event)
-        {:ok, event}
 
-      {:error, _step, reason, _changes} ->
-        {:error, reason}
+    with {:ok, scheduled} <- Repo.update(changeset),
+         {:ok, event} <-
+           insert_order_event(scheduled, %{
+             actor_type: :vendor,
+             to_status: "confirmed",
+             body: String.trim(body)
+           }) do
+      {:ok, %{order: scheduled, event: event}}
     end
   end
 
@@ -751,11 +885,15 @@ defmodule ArtsyNeighbor.Orders do
   returning the order to :confirmed state (status unchanged). Posts a
   status_change event so both parties are notified.
   The order's buyer or vendor can do this; {:error, :unauthorized} for
-  anyone else (admins included, for now).
+  anyone else (admins included, for now). {:error, :wrong_state} if the
+  order is no longer :confirmed or has no pick-up scheduled.
   """
   def cancel_pickup(scope, %Order{} = order) do
-    with {:ok, role} <- authorize(scope, order, [:buyer, :vendor]) do
-      do_cancel_pickup(order, role)
+    with {:ok, %{order: changed}} <-
+           with_locked_order(scope, order.id, [:buyer, :vendor], fn locked, role ->
+             do_cancel_pickup(locked, role)
+           end) do
+      {:ok, changed}
     end
   end
 
@@ -769,9 +907,7 @@ defmodule ArtsyNeighbor.Orders do
         do: "Buyer requested a new pick-up time. Please agree on a new time and reschedule.",
         else: "Vendor cancelled the pick-up. Please agree on a new time."
 
-    Multi.new()
-    |> Multi.update(
-      :order,
+    changeset =
       Order.changeset(order, %{
         pickup_date: nil,
         pickup_time: nil,
@@ -779,26 +915,15 @@ defmodule ArtsyNeighbor.Orders do
         pickup_instructions: nil,
         pickup_scheduled_at: nil
       })
-    )
-    |> Multi.run(:event, fn _repo, %{order: updated_order} ->
-      %ConversationEvent{event_type: :status_change}
-      |> ConversationEvent.status_change_changeset(%{
-        conversation_id: updated_order.conversation_id,
-        actor_type: event_actor_type(role),
-        order_id: updated_order.id,
-        to_status: "confirmed",
-        body: body
-      })
-      |> Repo.insert()
-    end)
-    |> Repo.transaction()
-    |> case do
-      {:ok, %{order: order, event: event}} ->
-        announce_order_event(event)
-        {:ok, order}
 
-      {:error, _step, reason, _changes} ->
-        {:error, reason}
+    with {:ok, changed} <- Repo.update(changeset),
+         {:ok, event} <-
+           insert_order_event(changed, %{
+             actor_type: event_actor_type(role),
+             to_status: "confirmed",
+             body: body
+           }) do
+      {:ok, %{order: changed, event: event}}
     end
   end
 
@@ -921,7 +1046,9 @@ defmodule ArtsyNeighbor.Orders do
     calculate_totals_from_specs(specs)
   end
 
-  # Internal workhorse for all amendment paths.
+  # Internal workhorse for all amendment paths. Runs inside
+  # with_locked_order/4's transaction: `order` is the locked order, and
+  # the specs were worked out from its items as they are now.
   # specs is a list of %{product_id, product_title, quantity, unit_price}.
   #
   # Deliberately does NOT reset status or clear complete_token/pickup details.
@@ -929,66 +1056,54 @@ defmodule ArtsyNeighbor.Orders do
   # already at the vendor's door for a scheduled pickup) — forcing a fresh
   # vendor re-confirmation and a brand new completion link for that case would
   # be pure friction. The safeguard that matters is buyer-facing: the buyer
-  # must see the updated quantity/total before they complete purchase, which
-  # the completion page and order sidebar already show live from the DB.
+  # must see the updated quantity/total before they complete the purchase.
+  # The completion page shows the order as it was when it opened, so
+  # complete_pickup/3 takes the order the buyer saw there and refuses if
+  # its items or total have changed since (audit C-7).
   # role is who made the change (:buyer, :vendor or :admin), for the event.
   defp do_amend(%Order{} = order, specs, role, event_body) do
     {subtotal, platform_fee, total} = calculate_totals_from_specs(specs)
 
-    Multi.new()
-    |> Multi.update(
-      :order,
+    changeset =
       Order.changeset(order, %{
         subtotal: subtotal,
         platform_fee: platform_fee,
         total: total
       })
-    )
-    |> Multi.run(:delete_items, fn _repo, %{order: updated_order} ->
-      Repo.delete_all(from(i in OrderItem, where: i.order_id == ^updated_order.id))
-      {:ok, :deleted}
-    end)
-    |> Multi.run(:order_items, fn _repo, %{order: updated_order} ->
-      results =
-        Enum.map(specs, fn spec ->
-          %OrderItem{}
-          |> OrderItem.changeset(%{
-            order_id: updated_order.id,
-            product_id: spec.product_id,
-            quantity: spec.quantity,
-            unit_price: spec.unit_price,
-            product_title: spec.product_title,
-            return_policy_snapshot:
-              "All sales final unless item is significantly not as described."
-          })
-          |> Repo.insert()
-        end)
 
-      case Enum.find(results, fn {k, _} -> k == :error end) do
-        nil -> {:ok, Enum.map(results, fn {:ok, item} -> item end)}
-        {:error, changeset} -> {:error, changeset}
+    with {:ok, amended} <- Repo.update(changeset),
+         {_count, _} = Repo.delete_all(from(i in OrderItem, where: i.order_id == ^order.id)),
+         {:ok, items} <- insert_order_items(order.id, specs),
+         {:ok, event} <-
+           insert_order_event(amended, %{
+             actor_type: event_actor_type(role),
+             from_status: to_string(order.status),
+             to_status: to_string(amended.status),
+             body: event_body
+           }) do
+      # The new item rows, not the ones loaded before the change.
+      {:ok, %{order: %{amended | items: items}, event: event}}
+    end
+  end
+
+  # Inserts one order item per spec. Returns {:ok, items}, or the first
+  # {:error, changeset} (the surrounding transaction then undoes the rest).
+  defp insert_order_items(order_id, specs) do
+    Enum.reduce_while(specs, {:ok, []}, fn spec, {:ok, inserted} ->
+      changeset =
+        OrderItem.changeset(%OrderItem{}, %{
+          order_id: order_id,
+          product_id: spec.product_id,
+          quantity: spec.quantity,
+          unit_price: spec.unit_price,
+          product_title: spec.product_title,
+          return_policy_snapshot: "All sales final unless item is significantly not as described."
+        })
+
+      case Repo.insert(changeset) do
+        {:ok, item} -> {:cont, {:ok, inserted ++ [item]}}
+        {:error, changeset} -> {:halt, {:error, changeset}}
       end
     end)
-    |> Multi.run(:event, fn _repo, %{order: updated_order} ->
-      %ConversationEvent{event_type: :status_change}
-      |> ConversationEvent.status_change_changeset(%{
-        conversation_id: updated_order.conversation_id,
-        actor_type: event_actor_type(role),
-        order_id: updated_order.id,
-        from_status: to_string(order.status),
-        to_status: to_string(updated_order.status),
-        body: event_body
-      })
-      |> Repo.insert()
-    end)
-    |> Repo.transaction()
-    |> case do
-      {:ok, %{order: order, event: event}} ->
-        announce_order_event(event)
-        {:ok, order}
-
-      {:error, _step, reason, _changes} ->
-        {:error, reason}
-    end
   end
 end

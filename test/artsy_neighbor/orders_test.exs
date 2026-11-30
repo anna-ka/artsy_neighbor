@@ -1423,4 +1423,192 @@ defmodule ArtsyNeighbor.OrdersTest do
       assert sole_item(order).quantity == 2
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # Acting on the order as it is now (audit C-6, 2026-11-30)
+  #
+  # Every change locks the order and reads it again before deciding, so a
+  # page holding an out-of-date order can't undo or contradict a change
+  # someone else made meanwhile. These tests pass such an out-of-date
+  # order on purpose. (Two changes at the very same moment can't be
+  # tested here: in the test sandbox all of a test's database work goes
+  # through one connection, so the lock never has to wait.)
+  # ---------------------------------------------------------------------------
+  describe "acting on the order as it is now" do
+    test "the buyer can't complete an order the vendor cancelled meanwhile" do
+      %{order: order} = new_order()
+      confirm!(order)
+      stale = Orders.get_order!(order.id)
+      {:ok, _} = Orders.cancel_order(scope_for(stale, :vendor), stale)
+
+      assert Orders.complete_pickup(
+               scope_for(stale, :buyer),
+               stale,
+               stale.complete_token
+             ) == {:error, :wrong_state}
+
+      assert Orders.get_order!(order.id).status == :cancelled
+    end
+
+    test "the vendor can't cancel an order the buyer completed meanwhile" do
+      %{order: order, conversation: conversation} = new_order()
+      confirm!(order)
+      stale = Orders.get_order!(order.id)
+      complete!(stale)
+
+      assert Orders.cancel_order(scope_for(stale, :vendor), stale) == {:error, :wrong_state}
+      assert Orders.get_order!(order.id).status == :completed
+
+      to_statuses =
+        conversation.id
+        |> Conversations.list_events_for_conversation()
+        |> Enum.map(fn event -> event.to_status end)
+
+      refute "cancelled" in to_statuses
+    end
+
+    test "a second confirm is refused and keeps the first pick-up link" do
+      %{order: order} = new_order()
+      first = confirm!(order)
+
+      # `order` is still the :requested struct from before the confirm.
+      assert Orders.confirm_order(scope_for(order, :vendor), order) == {:error, :wrong_state}
+      assert Orders.get_order!(order.id).complete_token == first.complete_token
+    end
+
+    test "two additions made from the same out-of-date order both count" do
+      %{order: order, artist: artist, product: product} = new_order(price: "50.00")
+      stale = Orders.get_order!(order.id)
+      second = product_fixture(artist_id: artist.id, price: "20.00")
+      third = product_fixture(artist_id: artist.id, price: "30.00")
+
+      {:ok, _} = Orders.add_item_to_order(scope_for(stale, :buyer), stale, second)
+      {:ok, returned} = Orders.add_item_to_order(scope_for(stale, :vendor), stale, third)
+
+      now = Orders.get_order!(order.id)
+      product_ids = Enum.map(now.items, fn item -> item.product_id end)
+      assert Enum.sort(product_ids) == Enum.sort([product.id, second.id, third.id])
+
+      # The total matches the items: 50 + 20 + 30, plus the 5% fee.
+      assert Decimal.equal?(now.subtotal, "100.00")
+      assert Decimal.equal?(now.total, "105.00")
+
+      # The order returned holds the new item rows, not the ones from
+      # before the change.
+      returned_ids = Enum.map(returned.items, fn item -> item.id end)
+      now_ids = Enum.map(now.items, fn item -> item.id end)
+      assert Enum.sort(returned_ids) == Enum.sort(now_ids)
+    end
+
+    test "a one-of-a-kind work can't get in twice through out-of-date orders" do
+      %{order: order, artist: artist} = new_order()
+      unique = product_fixture(artist_id: artist.id, unique_work: true)
+      stale = Orders.get_order!(order.id)
+
+      {:ok, _} = Orders.add_item_to_order(scope_for(stale, :buyer), stale, unique)
+
+      assert Orders.add_item_to_order(scope_for(stale, :vendor), stale, unique) ==
+               {:error, :unique_work}
+
+      unique_items =
+        Enum.filter(Orders.get_order!(order.id).items, fn item ->
+          item.product_id == unique.id
+        end)
+
+      assert [%{quantity: 1}] = unique_items
+    end
+
+    test "a refused change posts no event and tells no one" do
+      %{order: order, conversation: conversation} = new_order()
+      stale = Orders.get_order!(order.id)
+      {:ok, _} = Orders.cancel_order(scope_for(stale, :vendor), stale)
+      events_before = Conversations.list_events_for_conversation(conversation.id)
+
+      Conversations.subscribe_to_conversation(conversation.id)
+      assert Orders.cancel_order(scope_for(stale, :buyer), stale) == {:error, :wrong_state}
+
+      refute_received {:new_message, _}
+      assert Conversations.list_events_for_conversation(conversation.id) == events_before
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # What the buyer saw (audit C-7, 2026-11-30)
+  #
+  # The complete-purchase page shows the order as it was when it opened.
+  # complete_pickup/3 takes that order and refuses if the order now holds
+  # different works, quantities or prices, or has a different total.
+  # ---------------------------------------------------------------------------
+  describe "complete_pickup/3 and the order the buyer saw" do
+    test "is refused if a work was added since the buyer saw the order" do
+      %{order: order, artist: artist} = new_order()
+      confirm!(order)
+      seen = Orders.get_order!(order.id)
+      extra = product_fixture(artist_id: artist.id, price: "20.00")
+      {:ok, _} = Orders.add_item_to_order(scope_for(seen, :vendor), seen, extra)
+      buyer = scope_for(seen, :buyer)
+
+      assert Orders.complete_pickup(buyer, seen, seen.complete_token) ==
+               {:error, :order_changed}
+
+      assert Orders.get_order!(order.id).status == :confirmed
+
+      # With the order as it is now, it completes.
+      now = Orders.get_order!(order.id)
+      assert {:ok, completed} = Orders.complete_pickup(buyer, now, now.complete_token)
+      assert completed.status == :completed
+    end
+
+    test "is refused if a work was swapped for another of the same price" do
+      %{order: order, artist: artist, product: product} = new_order(price: "50.00")
+      confirm!(order)
+      seen = Orders.get_order!(order.id)
+      vendor = scope_for(seen, :vendor)
+
+      other_work = product_fixture(artist_id: artist.id, price: "50.00")
+      {:ok, _} = Orders.add_item_to_order(vendor, seen, other_work)
+
+      with_both = Orders.get_order!(order.id)
+      first_item = Enum.find(with_both.items, fn item -> item.product_id == product.id end)
+      {:ok, _} = Orders.remove_order_item(vendor, with_both, first_item.id)
+
+      # The same total as before, but not the same work.
+      assert Decimal.equal?(Orders.get_order!(order.id).total, seen.total)
+
+      assert Orders.complete_pickup(scope_for(seen, :buyer), seen, seen.complete_token) ==
+               {:error, :order_changed}
+
+      assert Orders.get_order!(order.id).status == :confirmed
+    end
+
+    test "the same amounts written differently count as the same" do
+      %{order: order} = new_order(price: "50.00")
+      confirm!(order)
+      confirmed = Orders.get_order!(order.id)
+
+      # The database has 50.00 and 52.50; a page could hold 50 and 52.5.
+      seen = %{
+        confirmed
+        | total: Decimal.new("52.5"),
+          items: Enum.map(confirmed.items, fn item -> %{item | unit_price: Decimal.new("50")} end)
+      }
+
+      assert {:ok, _} =
+               Orders.complete_pickup(
+                 scope_for(confirmed, :buyer),
+                 seen,
+                 confirmed.complete_token
+               )
+    end
+
+    test "a wrong token is refused before the contents are looked at" do
+      %{order: order} = new_order()
+      confirm!(order)
+      confirmed = Orders.get_order!(order.id)
+      seen = %{confirmed | total: Decimal.new("1.00")}
+
+      assert Orders.complete_pickup(scope_for(confirmed, :buyer), seen, "not-the-right-token") ==
+               {:error, :invalid_token}
+    end
+  end
 end

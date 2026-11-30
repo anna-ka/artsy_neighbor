@@ -378,11 +378,7 @@ which is mechanical and done once, up front.
           Left for later, from the same review:
           - With audit C-6 (step 5 above): two changes to one order at
             the same moment can still overwrite each other.
-            `do_amend` deletes and re-inserts all items from what it
-            read earlier, with no row lock; the one-of-a-kind and
-            for-sale checks can be raced the same way. Fix with
-            `lock: "FOR UPDATE"` on the order, re-reading the items
-            inside the transaction.
+            *DONE* 2026-11-30 with C-6 (below).
           - With audit C-11 (unread badge, ask before changing it):
             buyer and vendor order changes (confirm, cancel, items,
             pick-up) don't move `last_event_at`, so after a reload the
@@ -393,7 +389,9 @@ which is mechanical and done once, up front.
             person who made the change too, which is C-11 itself.
           - With audit C-7: the complete-purchase page still *shows*
             the items and total as they were when it opened (the
-            buttons now act on the current order).
+            buttons now act on the current order). *DONE* 2026-11-30
+            with C-6 (below): it can no longer complete at a total
+            the buyer hasn't seen.
           - With audit S-15: other public pages' handlers that assume
             a logged-in user (only the product page's two buttons
             were fixed). *DONE* 2026-11-30: the artist page's "Send
@@ -746,12 +744,48 @@ which is mechanical and done once, up front.
           have limits). Checked, already fine: an address of only a
           null character gets "Pick-up address is required." (the
           page's `form_fields/1` runs before that check).
-          NEXT: C-6 + C-7: `with_locked_order` like Products'
-          `with_locked_product`, deciding from the locked row,
-          announcing after the commit; `complete_pickup` takes the
-          total the buyer saw and refuses if it changed. Left for
+          C-6 + C-7 (order changes from stale data, and the
+          complete-purchase page's outdated total): *DONE* 2026-11-30.
+          Every change to an existing order now goes through
+          `Orders.with_locked_order/4`, like Products'
+          `with_locked_product`: it locks the order's row
+          (`FOR UPDATE`) first in the transaction, reads it and its
+          items again, checks the role on that row, and the change
+          decides from it, never from the struct the page passed in.
+          So complete-vs-cancel, a double confirm, and two item
+          changes at once can no longer contradict or overwrite each
+          other: the second one sees the first's result
+          (`{:error, :wrong_state}` if the order is no longer open).
+          The conversation is told only after the commit. The
+          `do_*` functions are now plain steps inside that one
+          transaction (no Multi inside it). `complete_pickup/3`
+          takes the order as the buyer saw it and refuses with
+          `{:error, :order_changed}` if its works, quantities,
+          prices or total now differ (her choice in the code
+          review: not the total alone, which missed a swap of two
+          works of the same price); the page then shows the order
+          as it is now and asks the buyer to check and press again.
+          Tests in `orders_test.exs` (stale orders passed on
+          purpose; true same-moment races can't be tested in the
+          sandbox, one connection per test) and `complete_test.exs`.
+          From its code review (fixed in the same commit): the
+          complete page reads the order for its "status: …" message
+          only after Orders refused (read before, it could show the
+          old status); "Request to buy" starts a new order if the
+          open one was cancelled at that very moment (it showed
+          "Something went wrong"); a deadlock with an admin's hard
+          delete of a work in the order, or of its artist, now gives
+          `{:error, :busy}` ("please try again") instead of a crash
+          (her choice; very rare, hard deletes are admin/testing
+          only). None of these three can be tested: each needs two
+          things at the very same moment.
+          Not done: the works in an order are read without a lock (a
+          work paused at the moment it's added gives the same result
+          as one added a moment earlier, which is allowed). Left for
           later (closer to C-12): "Request to buy" pressed twice at
           once can make two orders.
+          NEXT: audit step 6 (S-5 to S-9, privacy leaks and missing
+          limits, before testers).
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`

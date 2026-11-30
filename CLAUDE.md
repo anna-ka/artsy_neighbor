@@ -137,7 +137,14 @@ doesn't cost real efficiency.
   `current_scope` as their first argument and work out the role
   (buyer / vendor / admin) themselves, refusing anyone else with
   `{:error, :unauthorized}`. Never pass a role in. See "Who is acting"
-  at the top of `lib/artsy_neighbor/orders.ex`.
+  at the top of `lib/artsy_neighbor/orders.ex`. Every change to an
+  existing order goes through `with_locked_order/4` (see "One change
+  at a time" there): it locks the order, reads it again, and decides
+  from that, never from the struct the page passed in; the
+  conversation is told after the commit. The one exception is
+  `complete_pickup/3`: it also takes the order as the buyer saw it, and
+  refuses (`:order_changed`) if the order's works, quantities, prices or
+  total now differ.
 - `Products` works the same way for every change to a work, its photos
   or a collection: the scope comes first, and the role is the owner
   (the scope's artist profile) or an admin. An owner whose profile is

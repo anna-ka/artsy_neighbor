@@ -30,12 +30,14 @@ defmodule ArtsyNeighborWeb.OrderLive.Complete do
     end
   end
 
-  # Both buttons act on the order as it is *now*, re-read from the
-  # database, not as it was when the page opened: the vendor may have
-  # cancelled it (or the buyer completed it in another tab) meanwhile.
-  # Orders then refuses with :wrong_state.
+  # Both buttons act on the order as it is *now*, not as it was when the
+  # page opened: the vendor may have cancelled it (or the buyer completed
+  # it in another tab) meanwhile. Orders reads it again under a lock and
+  # then refuses with :wrong_state. Only after such a refusal does the
+  # page read the order again, for the status in the message: read any
+  # earlier, it could miss a change made at that very moment.
   def handle_event("cancel_order", _params, socket) do
-    order = Orders.get_order!(socket.assigns.order.id)
+    order = socket.assigns.order
 
     case Orders.cancel_order(socket.assigns.current_scope, order) do
       {:ok, _} ->
@@ -45,38 +47,57 @@ defmodule ArtsyNeighborWeb.OrderLive.Complete do
          |> push_navigate(to: ~p"/messages/#{order.conversation_id}")}
 
       {:error, :wrong_state} ->
-        {:noreply, no_longer_open(socket, order)}
+        {:noreply, no_longer_open(socket, order.id)}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Could not cancel the order. Please try again.")}
     end
   end
 
+  # The page doesn't update by itself when the vendor adds or removes an
+  # item, so what is on screen is @order, from when the page opened (or
+  # was last reloaded below). Orders completes only if the order still
+  # holds the same works, quantities, prices and total (audit C-7);
+  # otherwise the page shows the order as it is now and the buyer checks
+  # it and presses again.
   def handle_event("complete_pickup", _params, socket) do
-    order = Orders.get_order!(socket.assigns.order.id)
+    order_seen = socket.assigns.order
     token = socket.assigns.token
 
-    case Orders.complete_pickup(socket.assigns.current_scope, order, token) do
+    case Orders.complete_pickup(socket.assigns.current_scope, order_seen, token) do
       {:ok, _order} ->
         {:noreply,
          socket
          |> put_flash(:info, "Pickup complete — thank you!")
-         |> push_navigate(to: ~p"/messages/#{order.conversation_id}")}
+         |> push_navigate(to: ~p"/messages/#{order_seen.conversation_id}")}
+
+      {:error, :order_changed} ->
+        {:noreply,
+         socket
+         |> assign(:order, Orders.get_order!(order_seen.id))
+         |> put_flash(
+           :error,
+           "The order has changed since this page opened. Please check the items and the new total, then press the button again."
+         )}
 
       {:error, :invalid_token} ->
         {:noreply, put_flash(socket, :error, "This pickup link is invalid.")}
 
       {:error, :wrong_state} ->
-        {:noreply, no_longer_open(socket, order)}
+        {:noreply, no_longer_open(socket, order_seen.id)}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Something went wrong. Please try again.")}
     end
   end
 
-  # The order changed since the page opened (cancelled or completed):
-  # back to the conversation, where its current state shows.
-  defp no_longer_open(socket, order) do
+  # The order was cancelled or completed since the page opened: back to
+  # the conversation, where its current state shows. Read again here,
+  # after Orders refused, so the status in the message is the one that
+  # made it refuse.
+  defp no_longer_open(socket, order_id) do
+    order = Orders.get_order!(order_id)
+
     socket
     |> put_flash(:error, "This order has changed (status: #{order.status}). Nothing was done.")
     |> push_navigate(to: ~p"/messages/#{order.conversation_id}")
