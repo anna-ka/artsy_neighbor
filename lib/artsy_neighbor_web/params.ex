@@ -80,4 +80,85 @@ defmodule ArtsyNeighborWeb.Params do
   end
 
   def parse_stars(_other), do: nil
+
+  # The longest search kept, in code points (as Postgres counts, and as
+  # the text limits of C-4 do). Nobody types a longer one, and a forged
+  # megabyte of text would make the database compare all of it against
+  # every row. Not counted in letters (String.slice/3): one "letter"
+  # can be a base letter with thousands of accents stacked on it.
+  @max_search_length 100
+
+  @doc """
+  Text to search for, from the page's address or a search box: the
+  value if it is text, with any null characters taken out (Postgres
+  refuses them, so the search would crash) and only its first 100
+  code points kept. nil for anything else: a map or a list
+  (`?search[a]=b`), or bytes that aren't valid text.
+  """
+  def parse_search(value) when is_binary(value) do
+    if String.valid?(value) do
+      value
+      |> String.replace(<<0>>, "")
+      |> String.codepoints()
+      |> Enum.take(@max_search_length)
+      |> Enum.join()
+    else
+      nil
+    end
+  end
+
+  def parse_search(_other), do: nil
+
+  @doc """
+  The filters of a list page (search, category, sort, ...) from its
+  address, keeping only the values the page can use. Anyone can type
+  an address, so `?category_id=abc` or `?sort_by=anything` must not
+  crash the page: such a value is simply left out, as if it weren't
+  there.
+
+  `rules` says, for each filter the page has, what it may hold:
+
+    * `:text` — a search (see `parse_search/1`)
+    * `:id` — an id (see `parse_id/1`), kept as text ("12"), as it is
+      in the address and the form
+    * a list of strings — one of these choices (e.g. the sort options)
+
+  Example:
+
+      clean_filters(%{"search" => "oil", "sort_by" => "bad"},
+                    %{"search" => :text, "sort_by" => ["newest"]})
+      #=> %{"search" => "oil"}
+
+  Filters not in `rules` are dropped too, and so are empty ones (""),
+  so the result can go straight into the page's address: every value
+  in it is plain text. (A forged event can send values that can't be
+  written into an address at all, like a list holding a map, and
+  `push_patch` would crash on them.)
+  """
+  def clean_filters(params, rules) do
+    Enum.reduce(rules, %{}, fn {key, rule}, cleaned ->
+      case clean_filter(Map.get(params, key), rule) do
+        nil -> cleaned
+        "" -> cleaned
+        value -> Map.put(cleaned, key, value)
+      end
+    end)
+  end
+
+  defp clean_filter(value, :text), do: parse_search(value)
+
+  defp clean_filter(value, :id) do
+    case parse_id(value) do
+      nil -> nil
+      id -> Integer.to_string(id)
+    end
+  end
+
+  defp clean_filter(value, choices) when is_list(choices) do
+    if value in choices do
+      value
+    else
+      nil
+    end
+  end
 end

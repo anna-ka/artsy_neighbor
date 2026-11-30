@@ -2,7 +2,18 @@ defmodule ArtsyNeighborWeb.ProductLive.Index do
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighbor.Products
+  alias ArtsyNeighborWeb.Params
   import ArtsyNeighborWeb.CustomComponents, only: [product_card: 1]
+
+  # The filters this page takes from its address, and what each may
+  # hold (see Params.clean_filters/2). The sort choices are the ones
+  # the form offers.
+  @filter_rules %{
+    "search" => :text,
+    "artist" => :text,
+    "category_id" => :id,
+    "sort_by" => ["newest", "price_asc", "price_desc", "artist", "category"]
+  }
 
   # mount
   def mount(_params, _session, socket) do
@@ -13,12 +24,16 @@ defmodule ArtsyNeighborWeb.ProductLive.Index do
     categories =
       ArtsyNeighbor.Categories.list_categories() |> Enum.map(fn cat -> {cat.name, cat.id} end)
 
+    # Anything in the address the page can't use is left out, so an odd
+    # address shows the works unfiltered instead of crashing.
+    filters = Params.clean_filters(params, @filter_rules)
+
     socket =
       socket
-      |> stream(:products, Products.filter_products(params), reset: true)
+      |> stream(:products, Products.filter_products(filters), reset: true)
       |> assign(categories: categories)
-      |> assign(form: to_form(params))
-      |> assign(from_category: Map.has_key?(params, "category_id"))
+      |> assign(form: to_form(filters))
+      |> assign(from_category: Map.has_key?(filters, "category_id"))
 
     {:noreply, socket}
   end
@@ -135,20 +150,12 @@ defmodule ArtsyNeighborWeb.ProductLive.Index do
     """
   end
 
+  # The form changed: put its filters in the address, which reloads the
+  # works. Cleaned here too: a forged event could send values that
+  # can't be written into an address, and push_patch would crash.
   def handle_event("filter", params, socket) do
-    IO.inspect(params, label: "Filter form submitted with params")
-    # socket =
-    #   socket
-    #   |> assign(form: to_form(params))
-    #   |> stream(:products, Products.filter_products(params), reset: true)
+    filters = Params.clean_filters(params, @filter_rules)
 
-    params =
-      params
-      |> Map.take(["search", "category_id", "artist", "sort_by"])
-      |> Map.reject(fn {_k, v} -> v in [nil, ""] end)
-
-    socket = push_patch(socket, to: ~p"/products?#{params}")
-
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: ~p"/products?#{filters}")}
   end
 end

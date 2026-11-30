@@ -5,16 +5,30 @@ defmodule ArtsyNeighborWeb.ArtistLive.Index do
   alias ArtsyNeighbor.Images
 
   import ArtsyNeighborWeb.CustomComponents, only: [mediums: 1]
+  import ArtsyNeighborWeb.Params, only: [clean_filters: 2]
+
+  # The filters this page takes from its address, and what each may
+  # hold (see Params.clean_filters/2). The sort choices are the ones
+  # the form offers.
+  @filter_rules %{
+    "q_name" => :text,
+    "q_medium" => :text,
+    "sort_by" => ["area_code", "nickname", "main_medium"]
+  }
 
   def mount(_params, _session, socket) do
     {:ok, socket}
   end
 
   def handle_params(params, _uri, socket) do
+    # Anything in the address the page can't use is left out, so an odd
+    # address shows all artists instead of crashing.
+    filters = clean_filters(params, @filter_rules)
+
     socket =
       socket
-      |> stream(:artists, Artists.filter_artists(params), reset: true)
-      |> assign(:form, to_form(params))
+      |> stream(:artists, Artists.filter_artists(filters), reset: true)
+      |> assign(:form, to_form(filters))
 
     {:noreply, socket}
   end
@@ -56,17 +70,14 @@ defmodule ArtsyNeighborWeb.ArtistLive.Index do
   end
 
   @doc """
-  Handles filtering of artists based on form input.
+  Handles filtering of artists based on form input. Cleaned here too:
+  a forged event could send values that can't be written into an
+  address, and push_patch would crash.
   """
   def handle_event("filter_artists", params, socket) do
-    params =
-      params
-      |> Map.take(~w(q_medium q_name sort_by))
-      |> Map.reject(fn {_k, v} -> v == "" end)
+    filters = clean_filters(params, @filter_rules)
 
-    socket = push_patch(socket, to: ~p"/artists?#{params}")
-
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: ~p"/artists?#{filters}")}
   end
 
   @doc """

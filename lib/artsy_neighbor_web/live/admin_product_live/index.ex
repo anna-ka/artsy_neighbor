@@ -9,7 +9,17 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Index do
   import ArtsyNeighborWeb.CustomComponents,
     only: [button_artsy: 1, form_table: 1, back: 1, status_actions: 1]
 
-  import ArtsyNeighborWeb.Params, only: [parse_id: 1]
+  import ArtsyNeighborWeb.Params, only: [parse_id: 1, clean_filters: 2]
+
+  # The filters this page takes from its address, and what each may
+  # hold (see Params.clean_filters/2). The sort choices are the ones
+  # the form offers.
+  @filter_rules %{
+    "search" => :text,
+    "artist" => :text,
+    "category_id" => :id,
+    "sort_by" => ["price_asc", "price_desc", "artist", "category"]
+  }
 
   @msg_product_gone "That product doesn't exist any more. It may have just been deleted in another tab."
 
@@ -23,24 +33,26 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Index do
     categories =
       Categories.list_categories_all_status() |> Enum.map(fn cat -> {cat.name, cat.id} end)
 
+    # Anything in the address the page can't use is left out.
+    filters = clean_filters(params, @filter_rules)
+
     socket =
       socket
       |> assign(:page_title, "Admin - Products")
       |> assign(:categories, categories)
-      |> assign(:form, to_form(params))
-      |> stream(:products, Products.filter_products_all_status(params), reset: true)
+      |> assign(:form, to_form(filters))
+      |> stream(:products, Products.filter_products_all_status(filters), reset: true)
 
     {:noreply, socket}
   end
 
   @impl true
+  # Cleaned here too: a forged event could send values that can't be
+  # written into an address, and push_patch would crash.
   def handle_event("filter", params, socket) do
-    params =
-      params
-      |> Map.take(["search", "category_id", "artist", "sort_by"])
-      |> Map.reject(fn {_k, v} -> v in [nil, ""] end)
+    filters = clean_filters(params, @filter_rules)
 
-    {:noreply, push_patch(socket, to: ~p"/admin/products?#{params}")}
+    {:noreply, push_patch(socket, to: ~p"/admin/products?#{filters}")}
   end
 
   # Soft removal — sets status to :archived, reversible by editing the

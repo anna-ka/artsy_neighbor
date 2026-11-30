@@ -337,31 +337,69 @@ defmodule ArtsyNeighbor.Products do
     |> Repo.all()
   end
 
-  # Returns the list of products that have particular category.
-  defp with_category(query, nil), do: query
-  defp with_category(query, ""), do: query
+  # The filter helpers below get their values from a page's address. The
+  # pages clean them first (Params.clean_filters/2); these helpers check
+  # again, as a second line of defence, so a value that can't be used is
+  # ignored rather than crashing the query.
 
+  # Returns the list of products that have particular category. The id
+  # is usually text from the address ("12"); see filter_id/1.
   defp with_category(query, category_id) do
-    id = String.to_integer(category_id)
-    where(query, [p], p.category_id == ^id)
+    case filter_id(category_id) do
+      nil -> query
+      id -> where(query, [p], p.category_id == ^id)
+    end
   end
 
-  # Returns the list of products that have particular collection (artist-defined).
-  defp with_collection(query, nil), do: query
-  defp with_collection(query, ""), do: query
-
+  # Returns the list of products that have particular collection
+  # (artist-defined). The id is handled as in with_category/2.
   defp with_collection(query, collection_id) do
-    id = String.to_integer(collection_id)
-    where(query, [p], p.collection_id == ^id)
+    case filter_id(collection_id) do
+      nil -> query
+      id -> where(query, [p], p.collection_id == ^id)
+    end
   end
+
+  # The largest number a Postgres `bigint` (every id column) can hold. A
+  # bigger one makes the query itself fail.
+  @max_id 9_223_372_036_854_775_807
+
+  # An id for a filter: "12" or 12 -> 12. nil for anything that can't
+  # be a real id: "", "abc", "12abc", 0, a number too big for the
+  # database, nil, a list.
+  defp filter_id(id) when is_integer(id) and id >= 1 and id <= @max_id, do: id
+
+  defp filter_id(text) when is_binary(text) do
+    case Integer.parse(text) do
+      {number, ""} -> filter_id(number)
+      _not_a_whole_number -> nil
+    end
+  end
+
+  defp filter_id(_other), do: nil
+
+  # The pattern for an ilike search that finds `text` anywhere: "oil" ->
+  # "%oil%". nil (no search) when the text is empty or isn't text at
+  # all. Null characters are taken out, and text that isn't valid UTF-8
+  # gives nil: Postgres refuses both, and the query would crash.
+  defp search_pattern(text) when is_binary(text) do
+    text = String.replace(text, <<0>>, "")
+
+    if text == "" or not String.valid?(text) do
+      nil
+    else
+      "%#{text}%"
+    end
+  end
+
+  defp search_pattern(_not_text), do: nil
 
   # Returns the list of products that have a particular artist's nickname.
-  defp with_artist(query, nil), do: query
-  defp with_artist(query, ""), do: query
-
   defp with_artist(query, artist_name) do
-    search = "%#{artist_name}%"
-    where(query, [artist: a], ilike(a.nickname, ^search))
+    case search_pattern(artist_name) do
+      nil -> query
+      search -> where(query, [artist: a], ilike(a.nickname, ^search))
+    end
   end
 
   # Matches the search term against title, category name/description, OR
@@ -373,20 +411,21 @@ defmodule ArtsyNeighbor.Products do
   # calls: Ecto's or_where ORs against the *entire* WHERE clause built so
   # far, so a nickname match would bypass only_available/1 and every
   # other filter.
-  defp with_search_term(query, nil), do: query
-  defp with_search_term(query, ""), do: query
-
   defp with_search_term(query, search_term) do
-    search = "%#{search_term}%"
+    case search_pattern(search_term) do
+      nil ->
+        query
 
-    where(
-      query,
-      [p, artist: a, category: c],
-      ilike(p.title, ^search) or
-        ilike(c.name, ^search) or
-        ilike(c.description, ^search) or
-        ilike(a.nickname, ^search)
-    )
+      search ->
+        where(
+          query,
+          [p, artist: a, category: c],
+          ilike(p.title, ^search) or
+            ilike(c.name, ^search) or
+            ilike(c.description, ^search) or
+            ilike(a.nickname, ^search)
+        )
+    end
   end
 
   # Returns the list of products that have a particular string in their
@@ -395,29 +434,48 @@ defmodule ArtsyNeighbor.Products do
   # artist_id — matching the artist's own nickname wouldn't add anything
   # there, so it doesn't need with_search_term/2's extra OR clause (and
   # doesn't join :artist at all).
-  defp with_string(query, nil), do: query
-  defp with_string(query, ""), do: query
-
   defp with_string(query, string) do
-    search = "%#{string}%"
+    case search_pattern(string) do
+      nil ->
+        query
 
-    where(
-      query,
-      [p, category: c],
-      ilike(p.title, ^search) or
-        ilike(c.name, ^search) or
-        ilike(c.description, ^search)
-    )
+      search ->
+        where(
+          query,
+          [p, category: c],
+          ilike(p.title, ^search) or
+            ilike(c.name, ^search) or
+            ilike(c.description, ^search)
+        )
+    end
   end
 
   # Sorts the products. Supported: "newest", "price_asc", "price_desc",
-  # "artist", "category", "collection". Defaults to title order.
+  # "artist", "category". Defaults to title order. "artist" needs the
+  # query to join the artist `as: :artist` and "category" the category
+  # `as: :category`; filter_products/1 and filter_products_all_status/1
+  # join both, artist_products/3 only the category. In a query without
+  # the join, the sort falls back to title order instead of crashing.
   defp sort_by(query, "newest"), do: order_by(query, [p], desc: p.inserted_at, desc: p.id)
   defp sort_by(query, "price_asc"), do: order_by(query, [p], asc: p.price)
   defp sort_by(query, "price_desc"), do: order_by(query, [p], desc: p.price)
-  defp sort_by(query, "artist"), do: order_by(query, [artist: a], asc: a.nickname)
-  defp sort_by(query, "category"), do: order_by(query, [category: c], asc: c.name)
-  defp sort_by(query, "collection"), do: order_by(query, [collection: c], asc: c.position)
+
+  defp sort_by(query, "artist") do
+    if has_named_binding?(query, :artist) do
+      order_by(query, [artist: a], asc: a.nickname)
+    else
+      sort_by(query, nil)
+    end
+  end
+
+  defp sort_by(query, "category") do
+    if has_named_binding?(query, :category) do
+      order_by(query, [category: c], asc: c.name)
+    else
+      sort_by(query, nil)
+    end
+  end
+
   defp sort_by(query, _), do: order_by(query, [p], asc: p.title)
 
   @doc """

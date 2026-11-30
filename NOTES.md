@@ -438,8 +438,8 @@ which is mechanical and done once, up front.
           collection puts it in the new artist's default one; the
           admin form lists artists of every status, so a work of an
           inactive artist can be edited. Checked first: no work was in
-          another artist's collection on dev or the Fly preview. Left
-          for C-5: `?collection_id=abc` crashes the artist page.
+          another artist's collection on dev or the Fly preview.
+          `?collection_id=abc` crashing the artist page: fixed in C-5.
           S-4 (a vendor could move a collection to another artist;
           the default collection was known only by its name):
           *DONE* 2026-11-23. A migration adds `is_default` (each
@@ -597,7 +597,7 @@ which is mechanical and done once, up front.
           product page "Product not found".
           Not done here: `Products`' `with_category`/`with_collection`,
           which parse `?category_id=` / `?collection_id=` with
-          `String.to_integer`: that is C-5. Also left: other forms
+          `String.to_integer`: done in C-5. Also left: other forms
           still crash on a hand-made `validate`/`save` whose fields
           aren't a map (`"product" => "x"`): the vendor product and
           profile forms, the admin product and category forms,
@@ -635,13 +635,46 @@ which is mechanical and done once, up front.
           pick-up info before the order had accepted it, and
           without the 500 check on the note; the mediums box had no
           `maxlength`.
-          NEXT: C-5. Ignore what can't be used in `?category_id=`,
-          `?collection_id=`, `?sort_by=` (drop the unused
-          "collection" sort), non-text `?search=` / `?q_name=`, and
-          strip null characters from searches (`?search=%00` crashes
-          the works page: Postgres refuses them). Then, as its own
-          commit, the forms above that crash on fields that aren't a
-          map. Then C-6 + C-7: `with_locked_order` like Products'
+          C-5 (odd addresses crashed the list pages): *DONE*
+          2026-11-30. The works page, an artist's Shop tab, the
+          artists page and the admin works list now keep only the
+          filters they can use (new `Params.clean_filters/2`, with
+          rules per page: a search is text with null characters
+          taken out, cut to its first 100 code points
+          (`Params.parse_search/1`), an id must pass
+          `parse_id`, a sort must be one the form offers; empty
+          values are left out); anything else is ignored, as if it
+          weren't in the address. The form gets the cleaned filters
+          too (a map in it would crash the page), and so does the
+          filter event before `push_patch` writes the new address (a
+          forged list holding a map crashed it). Second line of
+          defence in the contexts: `Products`' filters ignore an id
+          that can't be real (also one too big for the database; an
+          integer id works too), a search that isn't text, and take
+          null characters out; a sort by a table the query didn't
+          join falls back to title order; `filter_artists/1` ignores
+          what isn't text and takes null characters out. The unused
+          "collection" sort is gone. Test
+          `odd_query_strings_test.exs`. Not changed: `%` and `_` in a
+          search still work as wildcards (no crash, just a broader
+          match); bytes that aren't valid text in an address get
+          Plug's 400 page before the page sees them.
+          From its code review (fixed in the same commit): the forged
+          filter events above, the 100 limit counted letters (one
+          letter can carry thousands of accents), and the contexts'
+          second line of defence had gaps (too-big ids, integer ids,
+          null characters, the artist sort on the Shop tab's query).
+          Also found: `return_to` / `return_label` crash five pages
+          and lead off-site — that is S-12, next.
+          NEXT: S-12 as its own commit: `Params.parse_return_to/1`
+          (only a path on this site: starts with one `/`, next
+          character not `/` or `\`; else nil) and `return_label`
+          through `parse_text`, at every place that reads them
+          (artist page, product page, report form, vendor profile
+          form, admin category form). Then, as its own commit, the
+          forms above that crash on fields that aren't a map (also:
+          the Shop tab's `choose_collection` without an `id` has no
+          catch-all clause). Then C-6 + C-7: `with_locked_order` like Products'
           `with_locked_product`, deciding from the locked row,
           announcing after the commit; `complete_pickup` takes the
           total the buyer saw and refuses if it changed. Left for

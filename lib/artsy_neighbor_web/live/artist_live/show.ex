@@ -57,13 +57,16 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
   # Query params that every tab link keeps.
   @kept_params ["preview", "return_to", "return_label"]
 
-  # Query params of the Shop tab's filters.
-  @filter_params ["search", "category_id", "collection_id", "sort_by"]
-
-  # The Shop tab's sort choices besides the default, "Newest first"
-  # (which has no sort_by in the address). Anything else in the address
-  # is ignored.
-  @sort_values ["price_asc", "price_desc"]
+  # What each of the Shop tab's filters may hold (see
+  # Params.clean_filters/2); anything else in the address is ignored.
+  # The sort choices are the ones besides the default, "Newest first"
+  # (which has no sort_by in the address).
+  @filter_rules %{
+    "search" => :text,
+    "category_id" => :id,
+    "collection_id" => :id,
+    "sort_by" => ["price_asc", "price_desc"]
+  }
 
   # How many works the Shop tab shows at first, and how many more each
   # "Show more works" adds. 12 fills whole rows of 2, 3 or 4 cards.
@@ -181,10 +184,9 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
   end
 
   defp load_tab(socket, :shop, artist, params) do
-    filters =
-      params
-      |> Map.take(@filter_params)
-      |> Map.reject(fn {key, value} -> key == "sort_by" && value not in @sort_values end)
+    # Anything in the address the tab can't use is left out, so an odd
+    # address shows the works unfiltered instead of crashing.
+    filters = Params.clean_filters(params, @filter_rules)
 
     {products, category_counts} =
       case socket.assigns.audience do
@@ -273,9 +275,11 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
   defp current_tab(live_action), do: live_action
 
   # Shop tab: puts the filters in the address, which reloads the works
-  # (handle_params/3). Empty filters are left out of the address.
+  # (handle_params/3). Only the filters the tab can use go in, and
+  # empty ones are left out: a forged event could send values that
+  # can't be written into an address, and push_patch would crash.
   defp patch_shop(socket, filters) do
-    filters = Map.reject(filters, fn {_key, value} -> value in [nil, ""] end)
+    filters = Params.clean_filters(filters, @filter_rules)
     query = Map.merge(socket.assigns.kept_params, filters)
 
     push_patch(socket, to: tab_path(socket.assigns.artist, :shop, query))
@@ -284,7 +288,7 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
   # Shop tab: the filter form changed (search, category, sort). The
   # chosen collection comes along in a hidden field.
   def handle_event("filter", params, socket) do
-    {:noreply, patch_shop(socket, Map.take(params, @filter_params))}
+    {:noreply, patch_shop(socket, params)}
   end
 
   # Shop tab: a collection chip was pressed ("" is "All works"). The
@@ -663,7 +667,7 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
         <%!-- Collections as chips: one tap, all of them in sight --%>
         <div :if={@collections != []} class="chip-row" role="group" aria-label="Show works from">
           <.filter_chip
-            pressed={Map.get(@filters, "collection_id") in [nil, ""]}
+            pressed={Map.get(@filters, "collection_id") == nil}
             count={@total_count}
             phx-click="choose_collection"
             phx-value-id=""

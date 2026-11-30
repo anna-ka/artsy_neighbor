@@ -192,9 +192,9 @@ defmodule ArtsyNeighbor.Artists do
       [%Artist{}, ...]
   """
   def filter_artists(filter_params) do
-    q_name = String.trim(filter_params["q_name"] || "")
-    q_medium = String.trim(filter_params["q_medium"] || "")
-    sort_term = String.trim(filter_params["sort_by"] || "")
+    q_name = trimmed_text(filter_params["q_name"])
+    q_medium = trimmed_text(filter_params["q_medium"])
+    sort_term = trimmed_text(filter_params["sort_by"])
 
     Artist
     |> with_status(:active)
@@ -204,6 +204,22 @@ defmodule ArtsyNeighbor.Artists do
     |> Repo.all()
     |> Repo.preload([:artist_images])
   end
+
+  # A filter value with the spaces around it and any null characters
+  # removed; "" when it is missing or isn't text (a forged address can
+  # send a list or a map, or bytes that aren't valid UTF-8). Postgres
+  # refuses null characters and invalid UTF-8, so the query would
+  # crash. ArtistLive.Index cleans its filters before they get here
+  # (Params.clean_filters/2); this is a second line of defence.
+  defp trimmed_text(value) when is_binary(value) do
+    if String.valid?(value) do
+      value |> String.replace(<<0>>, "") |> String.trim()
+    else
+      ""
+    end
+  end
+
+  defp trimmed_text(_not_text), do: ""
 
   @doc """
   Filters artists by medium if provided.
