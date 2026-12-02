@@ -729,14 +729,51 @@ defmodule ArtsyNeighbor.Artists do
     }
   end
 
+  # The most photos one artist profile can have (audit S-9): each photo
+  # costs storage. Admins too.
+  @max_profile_photos 10
+
+  @doc "The most photos one artist profile can have."
+  def max_profile_photos, do: @max_profile_photos
+
   @doc """
   Creates a new ArtistImage for the given artist.
   artist_id is injected from the Artist struct — never from form params.
+
+  Refused with `{:error, :too_many_photos}` when the profile already
+  has `max_profile_photos/0` photos. The photos are counted under the
+  profile's lock, so two saves at the same moment (two browser tabs)
+  can't both slip past the limit.
+
+  Also refused: `{:error, :artist_removed}` for a `:removed` profile
+  (for everyone, admins too, since this function doesn't know who is
+  acting: an admin restores the profile first), and `{:error,
+  :not_found}` if the profile was deleted meanwhile.
   """
   def create_artist_image(%Artist{} = artist, attrs \\ %{}) do
-    %ArtistImage{}
-    |> ArtistImage.changeset(Map.put(attrs, :artist_id, artist.id))
-    |> Repo.insert()
+    Repo.transact(fn ->
+      locked =
+        Artist
+        |> where([a], a.id == ^artist.id)
+        |> lock("FOR UPDATE")
+        |> Repo.one()
+
+      cond do
+        locked == nil ->
+          {:error, :not_found}
+
+        locked.status == :removed ->
+          {:error, :artist_removed}
+
+        count_profile_photos(locked.id) >= @max_profile_photos ->
+          {:error, :too_many_photos}
+
+        true ->
+          %ArtistImage{}
+          |> ArtistImage.changeset(Map.put(attrs, :artist_id, locked.id))
+          |> Repo.insert()
+      end
+    end)
   end
 
   @doc """

@@ -24,7 +24,7 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
      ✕; a problem on our side (the site was busy, ...) gets a **Try
      again** button.
   4. **Save.** The form saves its text fields, then calls
-     `start_processing/5`. That only **stores** the ready photos and
+     `start_processing/3`. That only **stores** the ready photos and
      makes their database rows (the form's `create_row` function), in a
      background task (LiveView's `start_async/3`), which is quick. If a
      photo is still being checked, Save waits for it by itself
@@ -148,6 +148,9 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
   @msg_save_failed "Something went wrong while saving this photo. Please try again."
   @msg_picked_late "This photo was picked while the others were being saved, so it " <>
                      "isn't saved yet. Please save again to add it."
+  @msg_no_room "There is no room for it: this already has the most photos allowed."
+  @msg_artist_removed "This artist profile has been removed, so photos can't be added. " <>
+                        "Please contact us if you think this is a mistake."
   @msg_preparing "Your photos are still being prepared. Please wait until they show a bar, " <>
                    "then save again."
 
@@ -466,13 +469,22 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
   # --- Saving ------------------------------------------------------------
 
   @doc """
-  Stores the photos in upload slot `name` under `folder` (e.g.
-  `"products/12"`), in the background, once they're all checked.
+  Stores the photos in upload slot `name`, in the background, once
+  they're all checked. `save` is a map:
 
-  `create_row` makes a stored photo's database row. It is called (in the
-  background task) as `create_row.(key, position)`, with positions
-  counting up from `first_position`, and must return `{:ok, _}` or
-  `{:error, _}`.
+    * `folder` — where they are stored, e.g. `"products/12"`;
+    * `stored_count` — how many photos the work or profile has already
+      (the new ones go after them);
+    * `max_photos` — the most it may have (`Products.max_photos_per_work/0`,
+      `Artists.max_profile_photos/0`). If more photos are picked than
+      still fit, nothing is stored and the artist is asked to remove
+      some (`{:not_ready, socket}`);
+    * `create_row` — makes a stored photo's database row. It is called
+      (in the background task) as `create_row.(key, position)`, with
+      positions counting up from `stored_count + 1`, and must return
+      `{:ok, _}` or `{:error, _}`. `{:error, :too_many_photos}` (the
+      context's own check of the limit, for two saves at the same
+      moment) counts as the photo being refused, not as a failure.
 
   Returns one of:
 
@@ -482,11 +494,14 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
     * `{:no_photos, socket}` — nothing to store; the form carries on;
     * `{:not_ready, socket}` — a picked file was already refused in the
       browser (too large, wrong type), or is still being prepared there
-      or still uploading.
+      or still uploading, or more photos are picked than still fit.
       Nothing is stored and `:photo_problem` says why; the form should
       stay on the page, as when a photo is refused.
   """
-  def start_processing(socket, name, folder, first_position, create_row) do
+  def start_processing(socket, name, save) do
+    %{folder: folder, stored_count: stored_count, max_photos: max_photos, create_row: create_row} =
+      save
+
     socket = assign(socket, photo_errors: %{}, photo_problem: nil, problem_from_browser: false)
     {done, in_progress} = uploaded_entries(socket, name)
     # Entries refused by LiveView's own check (too large, wrong type)
@@ -522,11 +537,16 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
       done == [] ->
         {:no_photos, socket}
 
+      stored_count + count_storable(done, socket.assigns.photo_prep) > max_photos ->
+        picked = count_storable(done, socket.assigns.photo_prep)
+        problem = too_many_picked_message(picked, stored_count, max_photos)
+        {:not_ready, assign(socket, :photo_problem, problem)}
+
       true ->
         pending = %{
           refs: Enum.map(done, fn entry -> entry.ref end),
           folder: folder,
-          first_position: first_position,
+          first_position: stored_count + 1,
           create_row: create_row
         }
 
@@ -540,6 +560,42 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
         {:started, socket}
     end
   end
+
+  # How many of the picked `entries` could still be stored: a photo
+  # already refused (by LiveView's own check or ours) never will be, so
+  # it doesn't take a place. Used both by Save and by the picker's
+  # "You can add N more" line, so the two agree.
+  defp count_storable(entries, photo_prep) do
+    Enum.count(entries, fn entry ->
+      case photo_prep[entry.ref] do
+        _photo when not entry.valid? -> false
+        %{status: {:refused, _message}} -> false
+        _other -> true
+      end
+    end)
+  end
+
+  # The text for the red box when more photos are picked than still fit
+  # (audit S-9).
+  defp too_many_picked_message(picked, stored_count, max_photos) do
+    room = max(max_photos - stored_count, 0)
+    to_remove = picked - room
+
+    fit =
+      case room do
+        0 -> "so no more fit"
+        1 -> "so only 1 more fits"
+        _more -> "so only #{room} more fit"
+      end
+
+    "Your photos were NOT saved: #{max_photos} photos is the most allowed here. " <>
+      "#{photo_count_text(stored_count)} saved already, #{fit}. " <>
+      "Please remove #{photo_count_text(to_remove)} with ✕, then save again."
+  end
+
+  # "1 photo", "3 photos"
+  defp photo_count_text(1), do: "1 photo"
+  defp photo_count_text(count), do: "#{count} photos"
 
   # Every finished upload has a status already (handle_progress/3); this
   # is only a safety net, so no photo can be left out of a save.
@@ -602,6 +658,9 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
                 send(page, {:photo_stored, photo.ref})
                 {{photo.ref, :stored}, position + 1}
 
+              {:refused, message} ->
+                {{photo.ref, {:refused, message}}, position}
+
               {:error, message} ->
                 {{photo.ref, {:failed, message}}, position}
             end
@@ -617,6 +676,8 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
 
   # Stores one checked photo, then makes its row. Its temporary files go
   # either way: if storing failed, trying again checks the photo afresh.
+  # Returns :stored, {:refused, message} (no room left for it, or the
+  # profile was removed) or {:error, message} (a problem on our side).
   #
   # Anything that raises (or exits) here counts as this photo failing, so
   # one photo's crash can't take the others down with it.
@@ -638,6 +699,18 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
         case create_row_safely(create_row, key, position) do
           {:ok, _row} ->
             :stored
+
+          # The context's own check of the photo limit: another save
+          # (e.g. in a second browser tab) took the last places
+          # meanwhile. Trying again wouldn't help.
+          {:error, :too_many_photos} ->
+            Storage.delete_prefix(key)
+            {:refused, @msg_no_room}
+
+          # The artist's profile was removed (by an admin) meanwhile.
+          {:error, :artist_removed} ->
+            Storage.delete_prefix(key)
+            {:refused, @msg_artist_removed}
 
           {:error, reason} ->
             Logger.error("Saving the row for photo #{key} failed: #{inspect(reason)}")
@@ -743,7 +816,7 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
     failures =
       for photo <- photos, results_by_ref[photo.ref] != :stored do
         {kind, message} = results_by_ref[photo.ref]
-        {photo.client_name, kind, message}
+        {photo.client_name, failure_kind(kind, message), message}
       end
 
     # Photos picked while the others were being saved weren't part of
@@ -776,6 +849,12 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
 
     {socket, %{stored: stored, failed: length(all_failures)}}
   end
+
+  # A photo refused for lack of room (another save took the last
+  # places) gets its own kind, :no_room, for what_to_do/2: picking
+  # another photo wouldn't help there.
+  defp failure_kind(:refused, @msg_no_room), do: :no_room
+  defp failure_kind(kind, _message), do: kind
 
   # What a photo counts as when the storing task died (see
   # finish_processing/3): `photo` is its entry in :photo_prep.
@@ -827,18 +906,30 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
   end
 
   defp what_to_do(kinds, :one) do
-    if :refused in kinds do
-      "Remove it with ✕ and pick another photo, then save again."
-    else
-      "Press Try again next to it, or save again."
+    cond do
+      :refused in kinds ->
+        "Remove it with ✕ and pick another photo, then save again."
+
+      :no_room in kinds ->
+        "Remove it with ✕. To add it instead of a saved photo, remove that " <>
+          "photo above first, then pick this one again."
+
+      true ->
+        "Press Try again next to it, or save again."
     end
   end
 
   defp what_to_do(kinds, :several) do
-    if :refused in kinds do
-      "Remove the ones that can't be used with ✕ and pick other photos, then save again."
-    else
-      "Press Try again next to them, or save again."
+    cond do
+      :refused in kinds ->
+        "Remove the ones that can't be used with ✕ and pick other photos, then save again."
+
+      :no_room in kinds ->
+        "Remove the ones without room with ✕. To add them instead of saved " <>
+          "photos, remove those above first, then pick them again."
+
+      true ->
+        "Press Try again next to them, or save again."
     end
   end
 
@@ -952,13 +1043,36 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
   @doc """
   The file picker plus one row per picked photo: preview, name,
   progress or status, ✕, and any message about it.
+
+  Above the picker, a line says how many more photos can be added:
+  `max_photos`, minus the photos stored (`stored_count`), minus the
+  photos picked that could still be stored. When the picked photos fill
+  the room, the line says so; when they're too many, it says how many
+  to remove (and Save refuses them). The picker stays usable then: a
+  disabled file input stops the uploads still under way. When the
+  stored photos alone fill the room, the picker is hidden behind a
+  sentence saying to remove some first.
   """
   attr :upload, :any, required: true, doc: "e.g. @uploads.images"
   attr :photo_prep, :map, required: true, doc: "the :photo_prep assign"
   attr :photo_errors, :map, required: true
   attr :saving_photos, :boolean, required: true
+  attr :stored_count, :integer, required: true, doc: "photos already stored"
+  attr :max_photos, :integer, required: true, doc: "the most photos allowed"
 
   def photo_picker(assigns) do
+    # Places left after the stored photos, and after the picked ones too.
+    stored_room = assigns.max_photos - assigns.stored_count
+    picked = count_storable(assigns.upload.entries, assigns.photo_prep)
+
+    assigns =
+      assign(assigns,
+        stored_room: stored_room,
+        picked: picked,
+        left: stored_room - picked,
+        per_pick: assigns.upload.max_entries
+      )
+
     ~H"""
     <%!-- The PhotoShrink hook (assets/js/photo_shrink.js) catches the
          picked files before LiveView does, shrinks the big ones and then
@@ -971,12 +1085,33 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
       data-long-side={Images.source_max_side()}
       data-too-large-message={Images.too_large_message()}
     >
+      <%!-- How many more photos fit (audit S-9). --%>
+      <.photo_room
+        id={"photo-room-#{@upload.ref}"}
+        stored_room={@stored_room}
+        picked={@picked}
+        left={@left}
+        per_pick={@per_pick}
+        stored_count={@stored_count}
+        max_photos={@max_photos}
+      />
+      <.photo_full
+        id={"photo-full-#{@upload.ref}"}
+        stored_room={@stored_room}
+        stored_count={@stored_count}
+        max_photos={@max_photos}
+      />
+
       <%!-- live_file_input is the LiveView-aware file picker: it sends the
-         file to the server in chunks as soon as it is picked. --%>
+         file to the server in chunks as soon as it is picked. When the
+         stored photos fill the room it's hidden, not removed, so the
+         photos already picked (if any) keep working. It isn't disabled
+         when only the picked photos fill the room: that would stop the
+         ones still uploading. --%>
       <.live_file_input
         upload={@upload}
-        class="file-input file-input-bordered w-full"
-        disabled={@saving_photos}
+        class={["file-input file-input-bordered w-full", @stored_room <= 0 && "hidden"]}
+        disabled={@saving_photos or @stored_room <= 0}
       />
 
       <div class="space-y-3 mt-3">
@@ -1060,6 +1195,95 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
       </p>
     </div>
     """
+  end
+
+  # The line above the picker saying how many more photos fit, while
+  # there's room after the stored photos (audit S-9). See photo_picker/1.
+  attr :id, :string, required: true
+  attr :stored_room, :integer, required: true
+  attr :picked, :integer, required: true
+  attr :left, :integer, required: true
+  attr :per_pick, :integer, required: true
+  attr :stored_count, :integer, required: true
+  attr :max_photos, :integer, required: true
+
+  defp photo_room(assigns) do
+    ~H"""
+    <p :if={@stored_room > 0 and @left >= 0} id={@id} class="text-sm mb-2">
+      {room_text(@left, @picked, @stored_count, @max_photos, @per_pick)}
+    </p>
+    <p :if={@stored_room > 0 and @left < 0} id={@id} class="text-sm text-error font-semibold mb-2">
+      {too_many_picked_text(-@left, @stored_count, @max_photos)}
+    </p>
+    """
+  end
+
+  # The line when the picked photos still fit (left = places left).
+  defp room_text(left, picked, stored_count, max_photos, per_pick) do
+    cond do
+      left == 0 ->
+        "The photos you picked fill the last places (#{max_photos} at most). " <>
+          "To add a different one, remove one first."
+
+      stored_count == 0 and picked == 0 ->
+        "You can add up to #{max_photos} photos#{at_a_time(max_photos, per_pick)}."
+
+      left == 1 ->
+        "You can add 1 more photo (#{max_photos} at most)."
+
+      true ->
+        "You can add #{left} more photos (#{max_photos} at most#{at_a_time(left, per_pick)})."
+    end
+  end
+
+  # ", 5 at a time" when more photos fit than one pick can take.
+  defp at_a_time(room, per_pick) when room > per_pick, do: ", #{per_pick} at a time"
+  defp at_a_time(_room, _per_pick), do: ""
+
+  # The line when more photos are picked than fit (extra = how many).
+  defp too_many_picked_text(extra, stored_count, max_photos) do
+    already =
+      case stored_count do
+        0 -> ""
+        1 -> ", and 1 photo is saved already"
+        _more -> ", and #{stored_count} photos are saved already"
+      end
+
+    "You picked #{photo_count_text(extra)} more than fit: #{max_photos} is the most " <>
+      "allowed#{already}. Please remove #{extra} with ✕ before saving."
+  end
+
+  # The sentence that replaces the picker when the stored photos fill
+  # the room. A work saved before the limit may have more than allowed.
+  attr :id, :string, required: true
+  attr :stored_room, :integer, required: true
+  attr :stored_count, :integer, required: true
+  attr :max_photos, :integer, required: true
+
+  defp photo_full(assigns) do
+    ~H"""
+    <p
+      :if={@stored_room <= 0}
+      id={@id}
+      class="text-sm font-semibold rounded-lg border border-base-300 p-3"
+    >
+      {full_text(@stored_count, @max_photos)}
+    </p>
+    """
+  end
+
+  defp full_text(stored_count, max_photos) when stored_count <= max_photos do
+    "There are #{max_photos} photos here, the most allowed. " <>
+      "To add another, remove one above first."
+  end
+
+  # More than allowed (saved before the limit): one more than the
+  # surplus has to go to make room for a new one.
+  defp full_text(stored_count, max_photos) do
+    to_remove = stored_count - max_photos + 1
+
+    "There are #{stored_count} photos here, and #{max_photos} is the most allowed. " <>
+      "To add another, remove #{to_remove} above first."
   end
 
   defp has_problem?(%{status: {:refused, _}}, _late_error), do: true

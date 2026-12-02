@@ -225,20 +225,18 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
       )
 
     folder = "artists/#{artist.id}"
-    # New photos go after the ones already there.
-    first_position = length(socket.assigns.existing_profile_images) + 1
 
     create_row = fn key, position ->
       Artists.create_artist_image(artist, %{path: key, position: position})
     end
 
-    case PhotoUploads.start_processing(
-           socket,
-           :profile_images,
-           folder,
-           first_position,
-           create_row
-         ) do
+    case PhotoUploads.start_processing(socket, :profile_images, %{
+           folder: folder,
+           # New photos go after the ones already there.
+           stored_count: length(socket.assigns.existing_profile_images),
+           max_photos: Artists.max_profile_photos(),
+           create_row: create_row
+         }) do
       {:no_photos, socket} -> finish_save(socket, artist, requested_status, success_message)
       {:started, socket} -> {:noreply, socket}
       {:not_ready, socket} -> stay_with_photo_problem(socket, artist)
@@ -441,6 +439,8 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
               photo_prep={@photo_prep}
               photo_errors={@photo_errors}
               saving_photos={@saving_photos}
+              stored_count={length(@existing_profile_images)}
+              max_photos={Artists.max_profile_photos()}
             />
           </div>
 

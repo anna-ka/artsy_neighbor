@@ -512,6 +512,76 @@ defmodule ArtsyNeighborWeb.VendorProductFormTest do
     end
   end
 
+  describe "how many photos a work can have" do
+    test "the form says how many more photos can be added", %{
+      conn: conn,
+      artist: artist,
+      category: category
+    } do
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/new")
+      assert has_element?(view, "[id^=photo-room-]", "You can add up to 10 photos, 5 at a time.")
+
+      product = draft_product(artist, category, 3)
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/#{product}/edit")
+
+      assert has_element?(
+               view,
+               "[id^=photo-room-]",
+               "You can add 7 more photos (10 at most, 5 at a time)."
+             )
+
+      product = draft_product(artist, category, 9)
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/#{product}/edit")
+      assert has_element?(view, "[id^=photo-room-]", "You can add 1 more photo (10 at most).")
+    end
+
+    test "a work with 10 photos has no picker, but says why and what to do",
+         %{conn: conn, artist: artist, category: category} do
+      product = draft_product(artist, category, 10)
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/#{product}/edit")
+
+      assert has_element?(
+               view,
+               "[id^=photo-full-]",
+               "There are 10 photos here, the most allowed. To add another, remove one above first."
+             )
+
+      refute has_element?(view, "[id^=photo-room-]")
+      assert has_element?(view, "#product-form input[type=file][disabled]")
+
+      # Removing one brings the picker back.
+      [first | _] = images_of(product.id)
+      render_click(view, "delete_image", %{"imageid" => to_string(first.id)})
+
+      refute has_element?(view, "[id^=photo-full-]")
+      assert has_element?(view, "[id^=photo-room-]", "You can add 1 more photo (10 at most).")
+      refute has_element?(view, "#product-form input[type=file][disabled]")
+    end
+
+    test "a work saved with more photos than allowed says how many to remove",
+         %{conn: conn, artist: artist, category: category} do
+      product = draft_product(artist, category, 10)
+
+      # Two more, past the limit, the way old data might have them.
+      for position <- 11..12 do
+        ArtsyNeighbor.Repo.insert!(%ArtsyNeighbor.Products.ProductImage{
+          product_id: product.id,
+          path: "/photo-#{position}.jpg",
+          position: position
+        })
+      end
+
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/#{product}/edit")
+
+      assert has_element?(
+               view,
+               "[id^=photo-full-]",
+               "There are 12 photos here, and 10 is the most allowed. " <>
+                 "To add another, remove 3 above first."
+             )
+    end
+  end
+
   describe "uploading photos" do
     # Processing a photo takes about a second; leave plenty of time.
     @wait 10_000
@@ -624,6 +694,104 @@ defmodule ArtsyNeighborWeb.VendorProductFormTest do
 
       assert_redirect(view, ~p"/vendor/products/#{product.id}/edit", @wait)
       assert [_stored] = images_of(product.id)
+    end
+
+    test "the count goes down as photos are picked, and says when they fill the room",
+         %{conn: conn, artist: artist, category: category} do
+      product = draft_product(artist, category, 7)
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/#{product}/edit")
+
+      pick_photos(view, "#product-form", :images, [good_photo("a.jpg")])
+      assert has_element?(view, "[id^=photo-room-]", "You can add 2 more photos (10 at most).")
+
+      pick_photos(view, "#product-form", :images, [good_photo("b.jpg"), good_photo("c.jpg")])
+      assert has_element?(view, "[id^=photo-room-]", "The photos you picked fill the last places")
+
+      wait_for_photo_work(view, @wait)
+    end
+
+    test "with more photos picked than still fit, nothing is stored and the artist is told how many to remove",
+         %{conn: conn, artist: artist, category: category} do
+      product = draft_product(artist, category, 8)
+      remove_stored_files_on_exit(product)
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/#{product}/edit")
+
+      pick_photos(view, "#product-form", :images, [
+        good_photo("a.jpg"),
+        good_photo("b.jpg"),
+        good_photo("c.jpg")
+      ])
+
+      press(view, "draft")
+
+      # The line above the picker already said so.
+      assert has_element?(
+               view,
+               "[id^=photo-room-]",
+               "You picked 1 photo more than fit: 10 is the most allowed, " <>
+                 "and 8 photos are saved already. Please remove 1 with ✕ before saving."
+             )
+
+      assert has_element?(
+               view,
+               "#photo-problem",
+               "10 photos is the most allowed here. 8 photos saved already, " <>
+                 "so only 2 more fit. Please remove 1 photo with ✕, then save again."
+             )
+
+      # The picked photos stay in the upload box, and nothing was stored.
+      assert render(view) =~ "c.jpg"
+      assert length(images_of(product.id)) == 8
+    end
+
+    test "a photo refused when checked doesn't take a place: the good one next to it is saved",
+         %{conn: conn, artist: artist, category: category} do
+      product = draft_product(artist, category, 9)
+      remove_stored_files_on_exit(product)
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/#{product}/edit")
+      pick_photos(view, "#product-form", :images, [good_photo(), small_photo()])
+      # Both checked: small.jpg is refused.
+      wait_for_photo_work(view, @wait)
+      assert has_element?(view, "[id^=photo-room-]", "The photos you picked fill the last places")
+
+      press(view, "draft")
+      wait_for_photo_work(view, @wait)
+
+      assert length(images_of(product.id)) == 10
+      assert has_element?(view, "#photo-problem", "small.jpg was NOT saved")
+      refute has_element?(view, "#photo-problem", "most allowed")
+    end
+
+    test "a photo that no longer fits when it's saved (e.g. the last place was taken in another tab) is refused, and its files removed",
+         %{conn: conn, artist: artist, category: category} do
+      product = draft_product(artist, category, 9)
+      remove_stored_files_on_exit(product)
+      {:ok, view, _html} = live(conn, ~p"/vendor/products/#{product}/edit")
+      pick_photos(view, "#product-form", :images, [good_photo()])
+
+      # Meanwhile the 10th place is taken, e.g. in another browser tab.
+      {:ok, _} =
+        Products.create_product_image(admin_scope_fixture(), product, %{
+          path: "/photo-10.jpg",
+          position: 10
+        })
+
+      press(view, "draft")
+      wait_for_photo_work(view, @wait)
+
+      assert has_element?(view, "[id^=photo-entry-]", "There is no room for it")
+      assert has_element?(view, "#photo-problem", "cat.jpg was NOT saved")
+      # The advice fits: picking another photo wouldn't help either.
+      assert has_element?(view, "#photo-problem", "To add it instead of a saved photo")
+      refute has_element?(view, "#photo-problem", "pick another photo")
+      # Refused, not "try again": trying again can't help.
+      refute has_element?(view, "[id^=photo-entry-] button", "Try again")
+
+      assert length(images_of(product.id)) == 10
+      # The photo's files were stored before its row was refused; they
+      # were removed again.
+      assert Path.wildcard(Local.path_for("products/#{product.id}", :public) <> "/*") == []
+      assert Path.wildcard(Local.path_for("products/#{product.id}", :private) <> "/*") == []
     end
 
     test "a file of a kind we don't accept is refused in plain words, and saving stays on the page",

@@ -1225,10 +1225,22 @@ defmodule ArtsyNeighbor.Products do
   """
   def get_product_image!(id), do: Repo.get!(ProductImage, id)
 
+  # The most photos one work can have (audit S-9): each photo costs
+  # storage, and nobody needs more to show one work. Admins too.
+  @max_photos_per_work 10
+
+  @doc "The most photos one work can have."
+  def max_photos_per_work, do: @max_photos_per_work
+
   @doc """
   Adds a photo row to `product`, for the work's owner or an admin. Only
   `path` and `position` are taken from `attrs`; the photo always
   belongs to `product`.
+
+  Refused with `{:error, :too_many_photos}` when the work already has
+  `max_photos_per_work/0` photos. The photos are counted under the
+  work's lock, so two saves at the same moment (two browser tabs) can't
+  both slip past the limit.
 
   ## Examples
 
@@ -1241,9 +1253,13 @@ defmodule ArtsyNeighbor.Products do
   """
   def create_product_image(scope, %Product{} = product, attrs) do
     with_locked_product(scope, product.id, [:owner, :admin], fn locked ->
-      %ProductImage{product_id: locked.id}
-      |> ProductImage.changeset(attrs)
-      |> Repo.insert()
+      if count_photos(locked.id) >= @max_photos_per_work do
+        {:error, :too_many_photos}
+      else
+        %ProductImage{product_id: locked.id}
+        |> ProductImage.changeset(attrs)
+        |> Repo.insert()
+      end
     end)
   end
 

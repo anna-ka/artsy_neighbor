@@ -826,6 +826,29 @@ which is mechanical and done once, up front.
      2. S-9: at most **10 photos per work** and **10 per artist
         profile**, checked in the context before a row is made, and
         shown in the form.
+        *Done 2026-12-01:* `Products.max_photos_per_work/0` and
+        `Artists.max_profile_photos/0` (10 each, admins too).
+        `create_product_image/3` and `create_artist_image/2` count the
+        photos under the work's / profile's lock and refuse with
+        `{:error, :too_many_photos}`. The picker says "You can add N
+        more photos (10 at most)", counting the photos already picked
+        too (a photo refused when checked takes no place), and when the
+        stored photos fill the room it's hidden behind a sentence
+        saying to remove one first (or how many, for older data over
+        the limit). If more photos are picked than fit, the line says
+        how many to remove and Save stores none
+        (`PhotoUploads.start_processing/3`, which now takes a map with
+        `stored_count` and `max_photos`). The picker isn't disabled
+        when only the picked photos fill the room: a disabled file
+        input stops the uploads still under way. Two saves at once
+        (two tabs): the context refuses the extra photo, which shows as
+        refused with advice to remove it (not "try again"), and its
+        stored files are deleted. `create_artist_image/2` also refuses
+        a `:removed` profile (`:artist_removed`, admins too: it takes
+        no scope) and returns `:not_found` for one deleted meanwhile.
+        Sample data writes its rows directly (few photos, so no check).
+        Tests: `products_test.exs`, `artists_test.exs`,
+        `vendor_product_form_test.exs`, `vendor_profile_form_test.exs`.
      3. S-8: a `:removed` artist is shut out of `/vendor` (a plain
         "your profile has been removed, please contact us" page).
         Removing an artist also **cancels their open orders**, with a
@@ -838,6 +861,11 @@ which is mechanical and done once, up front.
         attempts and login emails per address and per IP,
         registrations per IP, messages / reports / new conversations
         per user, and **100 photos per account per hour**.
+        *Noted 2026-12-01:* the photo limit must count photos
+        **checked on pick** (`PhotoUploads` start_checking), not only
+        photos saved: checking is the costly part (CPU, ~400 MB, one of
+        two Limiter slots), and pick → ✕ → pick again never saves
+        anything, so a limit on saves alone wouldn't stop it.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`

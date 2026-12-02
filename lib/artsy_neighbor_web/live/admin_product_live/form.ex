@@ -269,8 +269,6 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
   defp save_photos(socket, product) do
     socket = assign(socket, :product, product)
     folder = "products/#{product.id}"
-    # New photos go after the ones already there.
-    first_position = length(socket.assigns.existing_images) + 1
 
     scope = socket.assigns.current_scope
 
@@ -278,7 +276,13 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
       Products.create_product_image(scope, product, %{path: key, position: position})
     end
 
-    case PhotoUploads.start_processing(socket, :images, folder, first_position, create_row) do
+    case PhotoUploads.start_processing(socket, :images, %{
+           folder: folder,
+           # New photos go after the ones already there.
+           stored_count: length(socket.assigns.existing_images),
+           max_photos: Products.max_photos_per_work(),
+           create_row: create_row
+         }) do
       {:no_photos, socket} ->
         finish_save(socket, product)
 
@@ -438,6 +442,8 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Form do
               photo_prep={@photo_prep}
               photo_errors={@photo_errors}
               saving_photos={@saving_photos}
+              stored_count={length(@existing_images)}
+              max_photos={Products.max_photos_per_work()}
             />
           </div>
 

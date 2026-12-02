@@ -1123,6 +1123,52 @@ defmodule ArtsyNeighbor.ProductsTest do
       assert {:error, %Ecto.Changeset{}} =
                Products.create_product_image(owner_scope(product), product, @invalid_attrs)
     end
+
+    test "a work can have 10 photos; an 11th is refused, for the owner and for an admin" do
+      product = product_fixture()
+      assert Products.max_photos_per_work() == 10
+
+      for position <- 1..10 do
+        assert {:ok, _} =
+                 Products.create_product_image(owner_scope(product), product, %{
+                   path: "/photo-#{position}.jpg",
+                   position: position
+                 })
+      end
+
+      eleventh = %{path: "/photo-11.jpg", position: 11}
+
+      assert Products.create_product_image(owner_scope(product), product, eleventh) ==
+               {:error, :too_many_photos}
+
+      assert Products.create_product_image(admin_scope_fixture(), product, eleventh) ==
+               {:error, :too_many_photos}
+
+      assert length(Products.list_images_for_product(product.id)) == 10
+    end
+
+    test "once a photo is removed from a full work, another can be added" do
+      product = product_fixture()
+
+      images =
+        for position <- 1..10 do
+          {:ok, image} =
+            Products.create_product_image(owner_scope(product), product, %{
+              path: "/photo-#{position}.jpg",
+              position: position
+            })
+
+          image
+        end
+
+      {:ok, _} = Products.delete_product_image(owner_scope(product), List.first(images))
+
+      assert {:ok, _} =
+               Products.create_product_image(owner_scope(product), product, %{
+                 path: "/photo-11.jpg",
+                 position: 11
+               })
+    end
   end
 
   # ============================================================

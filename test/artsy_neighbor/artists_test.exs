@@ -1550,6 +1550,38 @@ defmodule ArtsyNeighbor.ArtistsTest do
       assert image.artist_id == artist.id
     end
 
+    test "a profile can have 10 photos; an 11th is refused" do
+      artist = artist_fixture()
+      assert Artists.max_profile_photos() == 10
+
+      for position <- 1..10 do
+        assert {:ok, _} =
+                 Artists.create_artist_image(artist, %{
+                   path: "/photo-#{position}.jpg",
+                   position: position
+                 })
+      end
+
+      assert Artists.create_artist_image(artist, %{path: "/photo-11.jpg", position: 11}) ==
+               {:error, :too_many_photos}
+
+      assert length(Artists.get_images_for_artist(artist)) == 10
+    end
+
+    test "create_artist_image/2 refuses a removed profile, and one deleted meanwhile" do
+      removed = artist_fixture()
+      {:ok, _} = Artists.soft_delete_artist(removed)
+
+      assert Artists.create_artist_image(removed, %{path: "/a.jpg", position: 1}) ==
+               {:error, :artist_removed}
+
+      deleted = artist_fixture()
+      {:ok, _} = Artists.hard_delete_artist(deleted)
+
+      assert Artists.create_artist_image(deleted, %{path: "/a.jpg", position: 1}) ==
+               {:error, :not_found}
+    end
+
     test "get_images_for_artist/1 returns images ordered by position" do
       artist = artist_fixture()
       {:ok, _} = Artists.create_artist_image(artist, %{path: "/uploads/b.jpg", position: 2})

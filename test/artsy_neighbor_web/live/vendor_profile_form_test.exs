@@ -114,6 +114,24 @@ defmodule ArtsyNeighborWeb.VendorProfileFormTest do
       assert length(Artists.get_images_for_artist(artist)) == 2
     end
 
+    test "a profile with 10 photos has no picker on step 2, but says why", %{conn: conn} do
+      artist = artist_fixture(%{status: :inactive, onboarding_complete: true})
+
+      for _ <- 1..10 do
+        artist_image_fixture(artist)
+      end
+
+      view = open_step_2(conn, artist)
+
+      assert has_element?(
+               view,
+               "[id^=photo-full-]",
+               "There are 10 photos here, the most allowed."
+             )
+
+      assert has_element?(view, "#artist_form input[type=file][disabled]")
+    end
+
     test "a refused photo keeps the form on step 2, with the reason in red", %{conn: conn} do
       artist = artist_fixture(%{status: :inactive, onboarding_complete: true})
       view = open_step_2(conn, artist)
