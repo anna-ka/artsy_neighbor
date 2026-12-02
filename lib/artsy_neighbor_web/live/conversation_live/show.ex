@@ -86,10 +86,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
             |> assign(:other_thumbnail, other_thumbnail)
             |> assign(:can_report_buyer, can_report_buyer?(conversation, current_role))
             |> assign(:removed_vendor, removed_vendor?(conversation, current_role))
-            |> assign(
-              :artist_removed_for_buyer,
-              artist_removed_for_buyer?(conversation, current_role)
-            )
+            |> assign(:buyer_warning, buyer_warning(conversation, current_role))
             |> assign(:form, to_form(msg_changeset))
             |> assign(
               :open_orders,
@@ -164,16 +161,28 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
             </div>
 
             <%!-- Warns the buyer when the artist's profile has been removed
-                 from the site (audit S-8): they may still write, but the
-                 artist can't answer, and should be treated with care. --%>
+                 from the site, or the artist's account suspended (audit
+                 S-8; Artists.warning_for_buyers/1): they may still write,
+                 but the artist can't answer, and should be treated with
+                 care. --%>
             <div
-              :if={@artist_removed_for_buyer}
+              :if={@buyer_warning == :profile_removed}
               id="artist-removed-warning"
               role="alert"
               class="alert alert-warning mb-6 text-base"
             >
               <p>
                 <strong>This artist's profile has been removed from {ArtsyNeighbor.platform_name()}</strong>, and they can't reply here any more. Please be careful: don't send them money or personal details, and don't arrange to meet them. If anything about this worries you, please contact us.
+              </p>
+            </div>
+            <div
+              :if={@buyer_warning == :account_problem}
+              id="artist-account-warning"
+              role="alert"
+              class="alert alert-warning mb-6 text-base"
+            >
+              <p>
+                <strong>There is a problem with this artist's account</strong>, so they can't read or answer messages here at the moment. Please be careful: don't send them money or personal details, and don't arrange to meet them. If anything about this worries you, please contact us.
               </p>
             </div>
 
@@ -879,11 +888,11 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
     UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
-  # The artist's profile was just removed (Artists.soft_delete_artist/1,
-  # through Conversations.announce_artist_removed/1): read the
+  # The artist's profile was just removed, or their account suspended or
+  # restored (Conversations.announce_artist_changed/1): read the
   # conversation again and show it at once, the buyer's warning or the
   # vendor's read-only notice.
-  def handle_info({:artist_removed, _artist_id}, socket) do
+  def handle_info({:artist_changed, _artist_id}, socket) do
     conversation =
       Conversations.get_conversation_with_participants(socket.assigns.conversation.id)
 
@@ -893,7 +902,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
      socket
      |> assign(:conversation, conversation)
      |> assign(:removed_vendor, removed_vendor?(conversation, role))
-     |> assign(:artist_removed_for_buyer, artist_removed_for_buyer?(conversation, role))
+     |> assign(:buyer_warning, buyer_warning(conversation, role))
      |> assign(:can_report_buyer, can_report_buyer?(conversation, role))}
   end
 
@@ -953,13 +962,11 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
       "this is a mistake, please contact us."
   end
 
-  # True when the viewer is the buyer and the artist's profile has been
-  # removed from the site: the page warns them (see the template).
-  defp artist_removed_for_buyer?(conversation, :buyer) do
-    conversation.artist.status == :removed
-  end
-
-  defp artist_removed_for_buyer?(_conversation, _role), do: false
+  # What the page warns the buyer about (see the template): nil, or the
+  # reason the artist can't answer (Artists.warning_for_buyers/1). Only
+  # the buyer is warned.
+  defp buyer_warning(conversation, :buyer), do: Artists.warning_for_buyers(conversation.artist)
+  defp buyer_warning(_conversation, _role), do: nil
 
   # True when the viewer is the artist of this conversation. current_role
   # is worked out on the server in handle_params/3, never taken from the

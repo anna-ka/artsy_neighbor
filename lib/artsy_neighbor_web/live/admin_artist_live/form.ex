@@ -251,6 +251,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
        when requested_status not in [nil, "", "removed"] do
     case AdminArtists.restore_artist(artist) do
       {:ok, restored} -> {:ok, restored}
+      {:error, :owner_not_active} -> {:error, {:not_restored, Artists.owner_not_active_message()}}
       {:error, reason} -> {:error, {:not_restored, inspect(reason)}}
     end
   end
@@ -366,6 +367,9 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
 
       {:error, :user_missing} ->
         {:error, "the artist's user account no longer exists."}
+
+      {:error, :owner_not_active} ->
+        {:error, Artists.owner_not_active_message()}
 
       {:error, :invalid_status} ->
         {:error, "unknown status #{inspect(requested_status)}."}

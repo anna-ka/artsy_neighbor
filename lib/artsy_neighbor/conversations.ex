@@ -142,7 +142,8 @@ defmodule ArtsyNeighbor.Conversations do
     |> with_status(:active)
     # Most recently active conversations first; nil last_event_at (no messages yet) sinks to bottom.
     |> order_by([c], desc_nulls_last: c.last_event_at)
-    |> preload(artist: :artist_images)
+    # The artist's user, for Artists.warning_for_buyers/1.
+    |> preload(artist: [:artist_images, :user])
     |> Repo.all()
   end
 
@@ -203,7 +204,8 @@ defmodule ArtsyNeighbor.Conversations do
   def get_conversation_with_participants(id) do
     case Repo.get(Conversation, id) do
       nil -> nil
-      conversation -> Repo.preload(conversation, [:buyer, artist: :artist_images])
+      # The artist's user, for Artists.warning_for_buyers/1.
+      conversation -> Repo.preload(conversation, [:buyer, artist: [:artist_images, :user]])
     end
   end
 
@@ -294,11 +296,14 @@ defmodule ArtsyNeighbor.Conversations do
 
   @doc """
   Tells every open conversation page with this artist that the artist's
-  profile has just been removed ({:artist_removed, artist_id}), so the
-  pages can show it at once: the buyer's warning, the vendor's read-only
-  notice. Called by Artists.soft_delete_artist/1 after its commit.
+  profile or account has just changed ({:artist_changed, artist_id}), so
+  the pages can show it at once: the buyer's warning, the vendor's
+  read-only notice. Called after the commit by
+  Artists.soft_delete_artist/1 (profile removed),
+  Artists.hide_artist_of_suspended_user/1 (account suspended) and
+  Accounts.restore_user/1 (account back: the warning goes).
   """
-  def announce_artist_removed(artist_id) do
+  def announce_artist_changed(artist_id) do
     conversation_ids =
       Conversation
       |> where([c], c.artist_id == ^artist_id)
@@ -306,7 +311,7 @@ defmodule ArtsyNeighbor.Conversations do
       |> Repo.all()
 
     Enum.each(conversation_ids, fn conversation_id ->
-      broadcast_to_conversation(conversation_id, {:artist_removed, artist_id})
+      broadcast_to_conversation(conversation_id, {:artist_changed, artist_id})
     end)
   end
 
@@ -544,7 +549,7 @@ defmodule ArtsyNeighbor.Conversations do
   end
 
   def preload_participants(conversation) do
-    Repo.preload(conversation, [:buyer, artist: :artist_images])
+    Repo.preload(conversation, [:buyer, artist: [:artist_images, :user]])
   end
 
   @doc """

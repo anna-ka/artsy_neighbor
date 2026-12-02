@@ -45,8 +45,8 @@ This shapes a few things worth keeping in mind while working on it:
   Anything that deletes an image row must delete its files after the
   commit (`Images.delete_files/1`, or `Images.delete_files_of_deleted_row/1`
   on a single delete's result); soft deletes keep the files.
-  User is the exception so far: it has a status field but no removal functions
-  (see the User schema note below).
+  User has `suspend_user/1`, `soft_delete_user/1` and `restore_user/1`
+  but no hard delete (see the User schema note below).
 - **Payments aren't live yet.** Right now this is cash/Interac-at-pickup in design;
   Stripe-shaped functions are stubbed with `Logger` calls until that's wired in.
 
@@ -61,7 +61,9 @@ This shapes a few things worth keeping in mind while working on it:
   profile, photos, orders as vendor, reviews of buyers, reports of
   buyers all refuse with `{:error, :artist_removed}`, checked on the
   database row in the context (a page opened before the removal still
-  has the old status). Buyers see a warning in conversations with them.
+  has the old status). Buyers see a warning in conversations with them,
+  also when the artist's user account is suspended
+  (`Artists.warning_for_buyers/1`).
 - Buyer — any authenticated user, not a distinct role → `/orders/*`
 - `:admin` → `/admin/*` (artist/product/category management, moderation)
 
@@ -151,9 +153,14 @@ doesn't cost real efficiency.
   conversation is told after the commit. One addition is
   `complete_pickup/3`: it also takes the order as the buyer saw it, and
   refuses (`:order_changed`) if the order's works, quantities, prices or
-  total now differ. The one function that changes orders without a
-  scope is `cancel_open_orders_of_removed_artist/1`, a step inside
-  `Artists.soft_delete_artist/1`'s transaction (never called by a page).
+  total now differ. The two functions that change orders without a
+  scope cancel open orders when an account is closed, never called by
+  a page: `cancel_open_orders_of_artist/2` (a step inside the
+  transaction of `Artists.soft_delete_artist/1` or
+  `hide_artist_of_suspended_user/1`) and `cancel_open_orders_of_buyer/1`
+  (a step of `Accounts.suspend_user/1` / `soft_delete_user/1`).
+  `create_order/4` refuses a buyer whose account is no longer `:active`
+  (read under a share lock, after the artist's row).
 - `Products` works the same way for every change to a work, its photos
   or a collection: the scope comes first, and the role is the owner
   (the scope's artist profile) or an admin. An owner whose profile is
@@ -273,7 +280,7 @@ NOTES.md:
 - `soft_delete_artist/1` also cancels the artist's open orders
   (`:requested`/`:confirmed`), each with a message from the platform in
   the order's conversation, sent after the commit
-  (`Orders.cancel_open_orders_of_removed_artist/1`). It locks the artist's
+  (`Orders.cancel_open_orders_of_artist/2`). It locks the artist's
   row first; `Orders.create_order/4` takes a share lock on it, so no order
   slips in meanwhile. `restore_artist/1` doesn't bring the orders back.
 - **Lock order: the artist's row first**, then what is changed (works,
@@ -389,9 +396,27 @@ per-product review, each within a 14-day window of order completion. See
 **User** (`lib/artsy_neighbor/accounts/user.ex`)
 - `status` — `:active` | `:suspended` | `:removed`, default `:active`;
   `status_changed_at` auto-set on change; `status_changeset/2`
-- **Schema-only for now.** Nothing sets or enforces it: a non-`:active` user can
-  still log in, and there are no `soft_delete_user`/`hard_delete_user`
-  functions. Several FKs to `users` (`orders.buyer_id`, the review
+- Only an `:active` user can log in or stay logged in: the session and
+  magic-link token queries (`UserToken`) find only `:active` users,
+  `Accounts.check_password_login/2` refuses the others (the log-in page
+  then says the account is suspended or removed, only after the right
+  password),
+  and `deliver_login_instructions/2` sends them nothing.
+- The status changes only through `Accounts.suspend_user/1`,
+  `soft_delete_user/1` (status `:removed`) and `restore_user/1` (see
+  "Suspending, removing and restoring a user" in `accounts.ex`).
+  Suspending hides the user's artist profile
+  (`Artists.hide_artist_of_suspended_user/1`), removing removes it
+  (`soft_delete_artist/1`); both cancel the open orders, as artist and
+  as buyer, and delete all the user's tokens, which they return for
+  `UserAuth.disconnect_sessions/1` (closes open pages), also when a
+  later step fails (`{:error, reason, tokens}`). Restoring
+  brings back only the account; `Artists.activate_artist/1` and
+  `restore_artist/1` refuse (`{:error, :owner_not_active}`) while the
+  owner's account isn't `:active`. No page calls these yet: console
+  only, `Release.suspend_user/1`, `remove_user/1`, `restore_user/1`
+  (`docs/deploy.md` §6); admin button in step 4 of NOTES.
+- No hard delete. Several FKs to `users` (`orders.buyer_id`, the review
   `reviewer_id`s, `flags.reporter_id`, plus the polymorphic `"buyer"` flag
   subject) each need a product decision first. The likely future direction is
   anonymization, not hard delete — see `NOTES.md`.

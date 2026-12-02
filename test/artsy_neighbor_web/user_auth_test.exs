@@ -176,6 +176,24 @@ defmodule ArtsyNeighborWeb.UserAuthTest do
                "users_sessions:#{Base.url_encode64(user_token)}"
     end
 
+    test "does not authenticate a suspended or removed user", %{conn: conn, user: user} do
+      user_token = Accounts.generate_user_session_token(user)
+
+      for status <- [:suspended, :removed] do
+        {:ok, _} =
+          user
+          |> ArtsyNeighbor.Accounts.User.status_changeset(%{status: status})
+          |> ArtsyNeighbor.Repo.update()
+
+        conn =
+          conn
+          |> put_session(:user_token, user_token)
+          |> UserAuth.fetch_current_scope_for_user([])
+
+        refute conn.assigns.current_scope
+      end
+    end
+
     test "does not authenticate if data is missing", %{conn: conn, user: user} do
       _ = Accounts.generate_user_session_token(user)
       conn = UserAuth.fetch_current_scope_for_user(conn, [])
@@ -254,6 +272,26 @@ defmodule ArtsyNeighborWeb.UserAuthTest do
         UserAuth.on_mount(:require_authenticated, %{}, session, %LiveView.Socket{})
 
       assert updated_socket.assigns.current_scope.user.id == user.id
+    end
+
+    test "redirects to login page for a user suspended since logging in",
+         %{conn: conn, user: user} do
+      user_token = Accounts.generate_user_session_token(user)
+
+      {:ok, _} =
+        user
+        |> ArtsyNeighbor.Accounts.User.status_changeset(%{status: :suspended})
+        |> ArtsyNeighbor.Repo.update()
+
+      session = conn |> put_session(:user_token, user_token) |> get_session()
+
+      socket = %LiveView.Socket{
+        endpoint: ArtsyNeighborWeb.Endpoint,
+        assigns: %{__changed__: %{}, flash: %{}}
+      }
+
+      {:halt, updated_socket} = UserAuth.on_mount(:require_authenticated, %{}, session, socket)
+      assert updated_socket.assigns.current_scope == nil
     end
 
     test "redirects to login page if there isn't a valid user_token", %{conn: conn} do

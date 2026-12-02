@@ -3,6 +3,8 @@ defmodule ArtsyNeighborWeb.UserSessionControllerTest do
 
   import ArtsyNeighbor.AccountsFixtures
   alias ArtsyNeighbor.Accounts
+  alias ArtsyNeighbor.Accounts.User
+  alias ArtsyNeighbor.Repo
 
   setup do
     %{unconfirmed_user: unconfirmed_user_fixture(), user: user_fixture()}
@@ -70,6 +72,39 @@ defmodule ArtsyNeighborWeb.UserSessionControllerTest do
       assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid email or password"
       assert redirected_to(conn) == ~p"/users/log-in"
     end
+
+    test "a suspended or removed user with the right password is told which",
+         %{conn: conn, user: user} do
+      user = set_password(user)
+
+      for {status, word} <- [suspended: "suspended", removed: "removed"] do
+        {:ok, _} = user |> User.status_changeset(%{status: status}) |> Repo.update()
+
+        conn =
+          post(conn, ~p"/users/log-in", %{
+            "user" => %{"email" => user.email, "password" => valid_user_password()}
+          })
+
+        assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
+                 "Your account has been #{word}. " <>
+                   "Please contact us if you think this is a mistake."
+
+        assert redirected_to(conn) == ~p"/users/log-in"
+        refute get_session(conn, :user_token)
+      end
+    end
+
+    test "a suspended user with the wrong password is told only that it's wrong",
+         %{conn: conn, user: user} do
+      {:ok, _} = user |> User.status_changeset(%{status: :suspended}) |> Repo.update()
+
+      conn =
+        post(conn, ~p"/users/log-in", %{
+          "user" => %{"email" => user.email, "password" => "invalid_password"}
+        })
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid email or password"
+    end
   end
 
   describe "POST /users/log-in - magic link" do
@@ -126,6 +161,18 @@ defmodule ArtsyNeighborWeb.UserSessionControllerTest do
                "The link is invalid or it has expired."
 
       assert redirected_to(conn) == ~p"/users/log-in"
+    end
+
+    test "doesn't log in a user suspended after the link was sent", %{conn: conn, user: user} do
+      {token, _hashed_token} = generate_user_magic_link_token(user)
+      {:ok, _} = user |> User.status_changeset(%{status: :suspended}) |> Repo.update()
+
+      conn = post(conn, ~p"/users/log-in", %{"user" => %{"token" => token}})
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
+               "The link is invalid or it has expired."
+
+      refute get_session(conn, :user_token)
     end
   end
 

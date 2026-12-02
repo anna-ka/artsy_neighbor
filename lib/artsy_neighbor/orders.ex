@@ -37,11 +37,15 @@ defmodule ArtsyNeighbor.Orders do
   # whose profile has been removed gets {:error, :artist_removed}
   # (refuse_removed_vendor/4).
   #
-  # The one function that changes orders without a scope is
-  # cancel_open_orders_of_removed_artist/1: it is a step of
-  # Artists.soft_delete_artist/1 (which takes no scope either; only the
-  # admin pages and the server console call it), run inside its
-  # transaction.
+  # The functions that change orders without a scope are the two that
+  # cancel open orders when an account is closed (only the admin pages
+  # and the server console get there, never a buyer's or vendor's page):
+  #   * cancel_open_orders_of_artist/2, a step of
+  #     Artists.soft_delete_artist/1 and
+  #     Artists.hide_artist_of_suspended_user/1, run inside their
+  #     transaction;
+  #   * cancel_open_orders_of_buyer/1, a step of Accounts.suspend_user/1
+  #     and Accounts.soft_delete_user/1.
   # ---------------------------------------------------------------------------
 
   # The caller's role on this order, or nil if they have none. Buyer is
@@ -121,7 +125,9 @@ defmodule ArtsyNeighbor.Orders do
     or is above OrderItem.max_quantity/0,
   - {:error, :unique_work} if a one-of-a-kind work has quantity above 1,
   - {:error, :no_owner} if the artist profile has no owner (one an admin
-    made without a user): no one could answer the order.
+    made without a user): no one could answer the order,
+  - {:error, :unauthorized} also if the buyer's account has meanwhile
+    been suspended or removed (see lock_buyer_placing_order/1).
   """
   def create_order(scope, %Conversation{} = conversation, items, delivery_method \\ :pickup) do
     cond do
@@ -175,6 +181,29 @@ defmodule ArtsyNeighbor.Orders do
     end
   end
 
+  # The buyer, if their account is :active, read with a share lock that
+  # is held until the order is saved; {:error, :unauthorized} otherwise.
+  #
+  # The page placing the order may have been opened before the buyer's
+  # account was suspended or removed, so the account is checked here, as
+  # it is now. Suspending or removing it (Accounts.suspend_user/1) first
+  # changes the user's row, which waits for this lock, and only then
+  # cancels the buyer's open orders: either the order is saved first and
+  # then cancelled, or it is refused. (Taken after the artist's row: the
+  # artist always comes first, see "Lock order" in Artists.)
+  defp lock_buyer_placing_order(buyer_id) do
+    buyer =
+      User
+      |> where([u], u.id == ^buyer_id)
+      |> lock("FOR SHARE")
+      |> Repo.one()
+
+    case buyer do
+      %User{status: :active} -> {:ok, buyer}
+      _suspended_removed_or_deleted -> {:error, :unauthorized}
+    end
+  end
+
   # True if the artist profile belongs to a user (its user_id is set).
   defp artist_has_owner?(artist_id) do
     Repo.exists?(from(a in Artist, where: a.id == ^artist_id and not is_nil(a.user_id)))
@@ -197,14 +226,18 @@ defmodule ArtsyNeighbor.Orders do
   # checks above can short-circuit before any of this runs. Builds
   # the Order, its OrderItem rows, and the "requested" ConversationEvent in
   # one Multi so a failure partway through (e.g. a duplicate item) leaves no
-  # partial order behind. Its first step locks the artist's row (see
-  # lock_artist_taking_orders/1 above).
+  # partial order behind. Its first steps lock the artist's row and the
+  # buyer's (see lock_artist_taking_orders/1 and
+  # lock_buyer_placing_order/1 above).
   defp do_create_order(conversation, buyer, items, delivery_method) do
     {subtotal, platform_fee, total} = calculate_totals(items)
 
     Multi.new()
     |> Multi.run(:artist, fn _repo, _changes ->
       lock_artist_taking_orders(conversation.artist_id)
+    end)
+    |> Multi.run(:buyer, fn _repo, _changes ->
+      lock_buyer_placing_order(buyer.id)
     end)
     |> Multi.insert(:order, fn %{artist: artist} ->
       Order.changeset(%Order{}, %{
@@ -894,16 +927,25 @@ defmodule ArtsyNeighbor.Orders do
 
   @doc """
   Cancels every open order (:requested or :confirmed) of an artist whose
-  profile is being removed, each with a message in the order's
-  conversation from the platform, e.g. "<platform> cancelled the order
-  for Heron at dusk — CA$180, because the artist's profile was removed
-  from the site." Used by Artists.soft_delete_artist/1; a later restore
-  of the profile doesn't bring the orders back.
+  profile is being removed, or whose account is being suspended, each
+  with a message in the order's conversation from the platform, e.g.
+  "<platform> cancelled the order for Heron at dusk — CA$180, because
+  the artist's profile was removed from the site." `reason` picks the end
+  of the message:
 
-  Takes no scope, unlike every other function here that changes orders
-  (see "Who is acting"): only Artists.soft_delete_artist/1 calls it,
-  never a page. Runs inside the caller's transaction, after the caller
-  has locked the artist's row (so no new order can be placed meanwhile: see
+    * `:profile_removed` - "because the artist's profile was removed
+      from the site" (Artists.soft_delete_artist/1);
+    * `:account_problem` - "because there is a problem with the artist's
+      account" (Artists.hide_artist_of_suspended_user/1; it doesn't
+      tell buyers that the account was suspended).
+
+  A later restore of the profile or the account doesn't bring the orders
+  back.
+
+  Takes no scope, unlike most functions here that change orders (see
+  "Who is acting"): only those two Artists functions call it, never a
+  page. Runs inside the caller's transaction, after the caller has
+  locked the artist's row (so no new order can be placed meanwhile: see
   lock_artist_taking_orders/1). It locks the orders too, as
   with_locked_order/4 does, so a buyer or vendor pressing a button on one
   of them at that moment waits, and then finds the order cancelled.
@@ -913,31 +955,83 @@ defmodule ArtsyNeighbor.Orders do
   transaction has committed. Returns {:error, reason} if a save fails;
   the caller then undoes the whole transaction.
   """
-  def cancel_open_orders_of_removed_artist(artist_id) do
-    open_orders =
-      Order
-      |> where([o], o.artist_id == ^artist_id and o.status in [:requested, :confirmed])
-      |> order_by([o], asc: o.id)
-      |> lock("FOR UPDATE")
-      |> Repo.all()
-      |> Repo.preload(:items)
+  def cancel_open_orders_of_artist(artist_id, reason)
+      when reason in [:profile_removed, :account_problem] do
+    because =
+      case reason do
+        :profile_removed -> "because the artist's profile was removed from the site"
+        :account_problem -> "because there is a problem with the artist's account"
+      end
 
-    cancel_each_for_removed_artist(open_orders, [])
+    Order
+    |> where([o], o.artist_id == ^artist_id and o.status in [:requested, :confirmed])
+    |> lock_open_orders()
+    |> cancel_each_by_platform(because, [])
+  end
+
+  @doc """
+  Cancels every open order (:requested or :confirmed) of a buyer whose
+  account is being suspended or removed, each with a message in the
+  order's conversation from the platform, e.g. "<platform> cancelled the
+  order for Heron at dusk — CA$180, because there is a problem with the
+  buyer's account." (The vendor would otherwise wait for a buyer who can
+  no longer log in.) A later restore of the account doesn't bring the
+  orders back.
+
+  Takes no scope (see "Who is acting"): only Accounts.suspend_user/1 and
+  Accounts.soft_delete_user/1 call it, after the user's status has
+  changed, so the buyer can no longer place an order
+  (lock_buyer_placing_order/1). Runs in its own transaction, the orders
+  locked as with_locked_order/4 does, and tells the conversation pages
+  and inboxes once it has committed.
+
+  Returns {:ok, number_of_orders_cancelled}, or {:error, reason} if a
+  save fails (then no order is cancelled).
+  """
+  def cancel_open_orders_of_buyer(buyer_id) do
+    because = "because there is a problem with the buyer's account"
+
+    result =
+      Repo.transact(fn ->
+        Order
+        |> where([o], o.buyer_id == ^buyer_id and o.status in [:requested, :confirmed])
+        |> lock_open_orders()
+        |> cancel_each_by_platform(because, [])
+      end)
+
+    case result do
+      {:ok, events} ->
+        announce_order_events(events)
+        {:ok, length(events)}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # The orders of `query`, oldest first, locked until the transaction
+  # ends, with their items as they are now. Always locked in the order of
+  # their ids, so two of these running at once take turns instead of
+  # deadlocking.
+  defp lock_open_orders(query) do
+    query
+    |> order_by([o], asc: o.id)
+    |> lock("FOR UPDATE")
+    |> Repo.all()
+    |> Repo.preload(:items)
   end
 
   # Cancels the orders one by one, collecting each one's event; stops at
   # the first error. The platform cancels them, as an admin would
   # (role :admin: the message starts with the platform's name, and buyer
   # and vendor both get the unread dot).
-  defp cancel_each_for_removed_artist([], events) do
+  defp cancel_each_by_platform([], _because, events) do
     {:ok, Enum.reverse(events)}
   end
 
-  defp cancel_each_for_removed_artist([order | rest], events) do
-    because = "because the artist's profile was removed from the site"
-
+  defp cancel_each_by_platform([order | rest], because, events) do
     case do_cancel_order(order, :admin, because) do
-      {:ok, %{event: event}} -> cancel_each_for_removed_artist(rest, [event | events])
+      {:ok, %{event: event}} -> cancel_each_by_platform(rest, because, [event | events])
       {:error, reason} -> {:error, reason}
     end
   end
@@ -945,7 +1039,7 @@ defmodule ArtsyNeighbor.Orders do
   @doc """
   Tells the conversation pages and inboxes about order events saved in a
   transaction that has now committed (see
-  cancel_open_orders_of_removed_artist/1).
+  cancel_open_orders_of_artist/2).
   """
   def announce_order_events(events) do
     Enum.each(events, fn event -> announce_order_event(event) end)

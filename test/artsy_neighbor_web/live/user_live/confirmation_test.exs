@@ -21,6 +21,24 @@ defmodule ArtsyNeighborWeb.UserLive.ConfirmationTest do
       assert html =~ "Confirm and stay logged in"
     end
 
+    test "refuses the link of a user suspended after it was sent",
+         %{conn: conn, confirmed_user: user} do
+      token =
+        extract_user_token(fn url ->
+          Accounts.deliver_login_instructions(user, url)
+        end)
+
+      {:ok, _} =
+        user
+        |> ArtsyNeighbor.Accounts.User.status_changeset(%{status: :suspended})
+        |> ArtsyNeighbor.Repo.update()
+
+      assert {:error, {:live_redirect, %{to: "/users/log-in", flash: flash}}} =
+               live(conn, ~p"/users/log-in/#{token}")
+
+      assert flash["error"] == "Magic link is invalid or it has expired."
+    end
+
     test "renders login page for confirmed user", %{conn: conn, confirmed_user: user} do
       token =
         extract_user_token(fn url ->

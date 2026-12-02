@@ -2,6 +2,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Index do
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighbor.Admin.AdminArtists
+  alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.HardDelete
 
@@ -83,6 +84,13 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Index do
             socket,
             :error,
             "Could not restore #{artist.nickname} — their linked user account no longer exists."
+          )
+
+        {:error, :owner_not_active} ->
+          put_flash(
+            socket,
+            :error,
+            "Could not restore #{artist.nickname}: #{Artists.owner_not_active_message()}"
           )
 
         {:error, _reason} ->

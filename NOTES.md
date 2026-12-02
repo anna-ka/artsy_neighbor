@@ -903,7 +903,8 @@ which is mechanical and done once, up front.
         logged-in session; anyone else opening it goes on to `/vendor`).
         `Artists.soft_delete_artist/1` archives the works, then locks
         and re-reads the artist, and cancels the open orders through
-        `Orders.cancel_open_orders_of_removed_artist/1` (orders locked,
+        `Orders.cancel_open_orders_of_removed_artist/1` (now
+        `cancel_open_orders_of_artist/2`; orders locked,
         events announced after the commit via
         `Orders.announce_order_events/1`). Added: `create_order/4` takes
         a share lock on the artist's row and requires `:active`, so an
@@ -960,6 +961,61 @@ which is mechanical and done once, up front.
         lock order itself has no test (the test database runs each test
         in one connection, so two transactions can't wait for each
         other there).
+        *Commit B done 2026-12-02.* As planned, plus her answers that
+        day: a suspended or removed user's open orders **as a buyer**
+        are cancelled too ("…, because there is a problem with the
+        buyer's account."); a suspended artist's orders say "…, because
+        there is a problem with the artist's account." (neutral, her
+        wording); and `Artists.activate_artist/1` /
+        `restore_artist/1` refuse a profile whose owner's account isn't
+        `:active` (`{:error, :owner_not_active}`, shown in words on the
+        admin artist pages). Also added: `Orders.create_order/4` reads
+        the buyer's row under a share lock and refuses a non-`:active`
+        buyer, so a page opened before the suspension can't slip an
+        order in after the buyer's orders were cancelled.
+        `Accounts.suspend_user/1` / `soft_delete_user/1` work in three
+        steps, each saved on its own (status + tokens deleted; artist
+        profile; orders as buyer), so the artist's row is still locked
+        first and buyers are told after each commit; if a later step
+        fails (or crashes), the tokens still come back
+        (`{:error, reason, tokens}`) so the pages are closed, and
+        running it again finishes the job. Pages to
+        disconnect: the caller passes the tokens to
+        `UserAuth.disconnect_sessions/1` (the console commands do).
+        `cancel_open_orders_of_removed_artist/1` became
+        `Orders.cancel_open_orders_of_artist/2` (reason
+        `:profile_removed` or `:account_problem`), plus
+        `cancel_open_orders_of_buyer/1`. Console:
+        `Release.suspend_user/1`, `remove_user/1`, `restore_user/1`
+        (by email; `docs/deploy.md` §6). *Her request after the
+        first draft:* a buyer writing to an artist whose account is
+        suspended sees a warning in the conversation ("There is a
+        problem with this artist's account, so they can't read or
+        answer messages here at the moment. Please be careful: …",
+        same advice as for a removed profile) and "Account problem —
+        please be careful" in their list; the rule is
+        `Artists.warning_for_buyers/1`, open pages hear of it at once
+        (`Conversations.announce_artist_removed/1` became
+        `announce_artist_changed/1`, also sent on suspend and
+        restore). Not done: the suspended user's reviews and messages
+        stay visible.
+        *From her /code-review (6 findings, all fixed in the same
+        commit):* tokens deleted with the status and returned also on
+        a later failure (above); `restore_artist/1` locks and re-reads
+        the artist, then reads the owner under a share lock (as does
+        `activate_artist/1`), so a removal of the account at the same
+        moment can't leave a removed user with a restored profile;
+        `restore_user/1` deletes the old tokens in its own transaction
+        (a log-in just after the restore stays); the log-in page tells
+        a removed account "Your account has been removed. Please
+        contact us if you think this is a mistake." (a suspended one
+        keeps "suspended"); the console commands say when the user
+        was deleted meanwhile; a moduledoc's file name fixed.
+        Tests: `user_suspension_test.exs`, `release_users_test.exs`,
+        `user_session_controller_test.exs`, `login_test.exs`,
+        `confirmation_test.exs`, `user_auth_test.exs`,
+        `admin_artist_form_test.exs`, `suspended_artist_test.exs`.
+        NEXT: S-6 (rate limits).
      4. S-6: rate limits with the **Hammer** library (ETS, fine for
         one Fly machine; client IP from `fly-client-ip`): log-in
         attempts and login emails per address and per IP,
@@ -984,6 +1040,11 @@ which is mechanical and done once, up front.
    allow an admin's scope (until then: console, `docs/deploy.md` §6).
    To let admins do more, add `:admin` to that function's allowed roles
    in `orders.ex`, with a test.
+   *Added 2026-12-02 (S-8 commit B):* suspend / remove / restore buttons
+   for a user. `Accounts.suspend_user/1`, `soft_delete_user/1` and
+   `restore_user/1` exist (console only until then: `Release`,
+   `docs/deploy.md` §6); the page must pass the returned `tokens` to
+   `UserAuth.disconnect_sessions/1`, as the console commands do.
    *Added 2026-11-27:* an admin hard delete for a conversation together
    with its orders (cascade: order items, reviews and their flags,
    messages; through `HardDelete.delete_with_flags/2`). The dev-only ✕
@@ -1370,8 +1431,9 @@ working on the code should keep in mind.
    delete of users stays dev/testing-only (or for accounts with no
    history at all).
    **Before testers (added 2026-11-16, from the review of the sample
-   data script): make User `status` actually work.** Today nothing
-   reads it: a `:suspended` or `:removed` user can still log in, and
+   data script): make User `status` actually work.** *Done 2026-12-02
+   (audit S-8, commit B; console only, admin button still in step 4).*
+   Until then nothing read it: a `:suspended` or `:removed` user can still log in, and
    there is no way to suspend or remove an account. Needed: log-in
    (password and email link) and every page load refuse non-`:active`
    users and end their sessions; an admin "suspend user" button

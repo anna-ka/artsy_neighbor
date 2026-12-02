@@ -17,6 +17,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
   # can never show.)
   @dev_tools Mix.env() != :prod
 
+  alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Conversations
   alias ArtsyNeighbor.Images
 
@@ -268,10 +269,16 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
                   </p>
                   <%!-- See the warning in ConversationLive.Show (audit S-8). --%>
                   <p
-                    :if={conversation.artist.status == :removed}
+                    :if={Artists.warning_for_buyers(conversation.artist) == :profile_removed}
                     class="text-sm font-semibold text-warning-content bg-warning rounded px-2 inline-block"
                   >
                     Profile removed — please be careful
+                  </p>
+                  <p
+                    :if={Artists.warning_for_buyers(conversation.artist) == :account_problem}
+                    class="text-sm font-semibold text-warning-content bg-warning rounded px-2 inline-block"
+                  >
+                    Account problem — please be careful
                   </p>
                   <p class="text-xs text-base-content/50">
                     {format_last_event_at(conversation.last_event_at)}

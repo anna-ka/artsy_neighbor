@@ -532,6 +532,70 @@ that the order is no longer open. Admins can only cancel and remove
 items; everything else is for the order's buyer or vendor
 (`lib/artsy_neighbor/orders.ex`, "Who is acting").
 
+### Suspending, removing or restoring a user *(no page for it yet)*
+
+Until the admin pages have a button for it, an admin does this from the
+console: on the Mac `iex -S mix phx.server` in the repo (the site must
+be running in that same window), on Fly `fly ssh console`, then
+`/app/bin/artsy_neighbor remote` (as in section 5). On Fly, **this
+changes a real account**, and the user is logged out at once.
+
+Each command takes the user's email and prints what it did.
+
+Suspend (e.g. a spammer; meant to be temporary):
+
+```elixir
+ArtsyNeighbor.Release.suspend_user("someone@example.com")
+```
+
+- The user is logged out everywhere (their open pages close) and can't
+  log in. With the right password, the log-in page tells them "Your
+  account has been suspended. Please contact us if you think this is a
+  mistake." (for a removed account: "has been removed"); with a wrong
+  one, only "Invalid email or password". A log-in link is not sent to
+  them.
+- If they are an artist, their profile is hidden (as if they had
+  pressed "De-activate profile"; their works for sale become
+  unavailable).
+- Their open orders are cancelled, as artist and as buyer, each with a
+  message from the platform in the order's conversation: "…, because
+  there is a problem with the artist's account." (or "the buyer's
+  account").
+- A buyer writing to them as an artist sees a warning that there is a
+  problem with this artist's account and they can't read or answer
+  messages. It goes away when the account is restored.
+
+Remove (the account is gone for good, as far as the user is concerned;
+nothing is deleted):
+
+```elixir
+ArtsyNeighbor.Release.remove_user("someone@example.com")
+```
+
+The same, but their artist profile is removed (as on the admin artist
+page), and its orders' message says "…, because the artist's profile
+was removed from the site."
+
+Restore (suspended or removed → active again):
+
+```elixir
+ArtsyNeighbor.Release.restore_user("someone@example.com")
+```
+
+Only the account comes back: they can log in again. Cancelled orders
+stay cancelled. A hidden artist profile stays hidden until the artist
+makes it public again from their dashboard; a removed one stays removed
+until an admin restores it on the admin artist page (which refuses
+while the account is suspended or removed, so restore the account
+first).
+
+If a command prints `FAILED: ...`, run the same command again: it
+repeats every step and finishes the job. (When suspending or removing
+fails part-way, the user is already logged out and can't log in; it's
+the profile or the orders that aren't finished.) `Nothing done: ...` means it
+refused, e.g. a removed account can't be suspended (restore it first)
+and an active one can't be restored.
+
 ### Changing the app's database password (done 2026-11-04)
 
 For the limited user the app connects as (`an_preview_g3ukxp`), e.g.

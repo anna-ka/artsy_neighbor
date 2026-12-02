@@ -188,9 +188,146 @@ defmodule ArtsyNeighbor.Release do
     :ok
   end
 
+  @doc """
+  Suspends the account with this email (`Accounts.suspend_user/1`): the
+  user is logged out everywhere and can't log in; their artist profile,
+  if any, is hidden; their open orders, as artist and as buyer, are
+  cancelled with a message from the platform. Prints what it did.
+
+  In the running site's console (`docs/deploy.md` section 6):
+
+      ArtsyNeighbor.Release.suspend_user("someone@example.com")
+  """
+  def suspend_user(email) when is_binary(email) do
+    close_account(email, :suspend)
+  end
+
+  @doc """
+  Removes the account with this email (`Accounts.soft_delete_user/1`;
+  nothing is deleted): as `suspend_user/1`, but their artist profile is
+  removed (works archived). Prints what it did.
+
+      ArtsyNeighbor.Release.remove_user("someone@example.com")
+  """
+  def remove_user(email) when is_binary(email) do
+    close_account(email, :remove)
+  end
+
+  @doc """
+  Makes a suspended or removed account active again
+  (`Accounts.restore_user/1`), so its owner can log in. Brings back
+  nothing else: not the artist profile, not the cancelled orders.
+  Prints what it did.
+
+      ArtsyNeighbor.Release.restore_user("someone@example.com")
+  """
+  def restore_user(email) when is_binary(email) do
+    ensure_running_site!()
+
+    with {:ok, user} <- find_user(email),
+         {:ok, %{user: restored, tokens: tokens}} <- ArtsyNeighbor.Accounts.restore_user(user) do
+      ArtsyNeighborWeb.UserAuth.disconnect_sessions(tokens)
+      IO.puts("#{describe_user(restored)}: was #{user.status}, now active; can log in again.")
+      print_profile_after_restore(ArtsyNeighbor.Artists.get_artist_by_user_id(restored.id))
+      :ok
+    else
+      {:error, :already_active} ->
+        IO.puts("Nothing done: #{email} is already active.")
+        {:error, :already_active}
+
+      {:error, reason} ->
+        print_failure(reason)
+    end
+  end
+
+  # suspend_user/1 and remove_user/1.
+  defp close_account(email, action) do
+    ensure_running_site!()
+
+    result =
+      with {:ok, user} <- find_user(email) do
+        IO.puts("#{describe_user(user)}: status #{user.status}.")
+
+        case action do
+          :suspend -> ArtsyNeighbor.Accounts.suspend_user(user)
+          :remove -> ArtsyNeighbor.Accounts.soft_delete_user(user)
+        end
+      end
+
+    case result do
+      {:ok, closed} ->
+        ArtsyNeighborWeb.UserAuth.disconnect_sessions(closed.tokens)
+        IO.puts("Now #{closed.user.status}: logged out everywhere, can't log in.")
+        print_closed_profile(closed.artist)
+        IO.puts("Open orders as a buyer cancelled: #{closed.buyer_orders_cancelled}.")
+        :ok
+
+      # The account is closed, but a later step failed: its pages are
+      # closed all the same.
+      {:error, reason, tokens} ->
+        ArtsyNeighborWeb.UserAuth.disconnect_sessions(tokens)
+        IO.puts("The account is closed and logged out everywhere, but not everything is done.")
+        print_failure(reason)
+
+      {:error, :removed} ->
+        IO.puts("Nothing done: the account is removed. Restore it first to suspend it instead.")
+        {:error, :removed}
+
+      {:error, reason} ->
+        print_failure(reason)
+    end
+  end
+
+  defp find_user(email) do
+    case ArtsyNeighbor.Accounts.get_user_by_email(email) do
+      nil ->
+        IO.puts("No user with the email #{inspect(email)}. Nothing done.")
+        {:error, :no_such_email}
+
+      user ->
+        {:ok, user}
+    end
+  end
+
+  defp describe_user(user), do: "User #{user.username} (id #{user.id}, #{user.email})"
+
+  defp print_closed_profile(nil), do: IO.puts("No artist profile.")
+
+  defp print_closed_profile(artist) do
+    IO.puts(
+      "Artist profile #{inspect(artist.nickname)} (id #{artist.id}): now #{artist.status}; " <>
+        "its open orders are cancelled."
+    )
+  end
+
+  defp print_profile_after_restore(nil), do: :ok
+
+  defp print_profile_after_restore(artist) do
+    IO.puts(
+      "Artist profile #{inspect(artist.nickname)} (id #{artist.id}) stays #{artist.status}. " <>
+        "The artist can make a hidden profile public again; a removed one is restored " <>
+        "on the admin artist page first."
+    )
+  end
+
+  # Already printed by find_user/1.
+  defp print_failure(:no_such_email), do: {:error, :no_such_email}
+
+  # The user was deleted between find_user/1 and the change.
+  defp print_failure(:not_found) do
+    IO.puts("Nothing done: the user no longer exists.")
+    {:error, :not_found}
+  end
+
+  defp print_failure(reason) do
+    IO.puts("FAILED: #{inspect(reason)}. Run the same command again to finish the job.")
+    {:error, reason}
+  end
+
   # These commands need the running site (the photo limiter, the
-  # background tasks that delete photo files), so they must be run with
-  # `rpc`, which runs inside it; `eval` starts a separate, bare copy.
+  # background tasks that delete photo files, the open pages to close
+  # and tell), so they must be run with `rpc` or in the `remote`
+  # console, which run inside it; `eval` starts a separate, bare copy.
   defp ensure_running_site! do
     if Process.whereis(ArtsyNeighbor.Images.Limiter) == nil do
       raise "The site isn't running here. Use `rpc`, not `eval`."

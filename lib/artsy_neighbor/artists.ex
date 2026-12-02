@@ -481,7 +481,14 @@ defmodule ArtsyNeighbor.Artists do
   #                            :available products (-> :unavailable);
   #   * soft_delete_artist/1 — -> :removed; archives all their products
   #                            and cancels their open orders;
-  #   * restore_artist/1     — :removed -> :inactive.
+  #   * restore_artist/1     — :removed -> :inactive;
+  #   * hide_artist_of_suspended_user/1 — :active -> :inactive like
+  #                            deactivate_artist/1, and cancels the open
+  #                            orders (Accounts.suspend_user/1).
+  # activate_artist/1 and restore_artist/1 refuse a profile whose owner's
+  # account is suspended or removed ({:error, :owner_not_active}): the
+  # profile could take orders that its artist can't see. The account is
+  # restored first (Accounts.restore_user/1).
   # change_status/2 picks the right one, for a form that offers a status
   # choice (the admin artist form).
 
@@ -491,8 +498,9 @@ defmodule ArtsyNeighbor.Artists do
   "Status changes" above. Returns `{:ok, artist}` (also when the status
   is already `new_status`), or the error of the function used:
   `{:error, changeset}` (e.g. no profile photo), `{:error, :not_active}`,
-  `{:error, :already_active}`, `{:error, :user_missing}`, or
-  `{:error, :invalid_status}` for a status that doesn't exist.
+  `{:error, :already_active}`, `{:error, :user_missing}`,
+  `{:error, :owner_not_active}`, or `{:error, :invalid_status}` for a
+  status that doesn't exist.
   """
   def change_status(%Artist{} = artist, new_status) when is_binary(new_status) do
     # Ecto.Enum.mappings/2 lists the schema's own statuses, e.g.
@@ -524,8 +532,11 @@ defmodule ArtsyNeighbor.Artists do
 
   Refuses, with a changeset whose `:status` error says why, when the
   profile has no photo (`needs_profile_photo_message/0`) or is :removed
-  (restore_artist/1 first). Doesn't bring back products hidden when
-  the profile was deactivated: each is published again on its own
+  (restore_artist/1 first). Refuses with `{:error, :owner_not_active}`
+  when the profile's owner's account is suspended or removed (see
+  "Status changes" above; a profile with no owner can still be made
+  public). Doesn't bring back products hidden when the profile was
+  deactivated: each is published again on its own
   (Products.publish_product/2).
   """
   def activate_artist(%Artist{} = artist) do
@@ -535,19 +546,52 @@ defmodule ArtsyNeighbor.Artists do
       # delete_artist_image/1, which takes the same lock).
       locked = lock_artist(artist.id)
 
-      result =
-        locked
-        |> Artist.status_changeset(%{status: :active})
-        |> refuse_active_without_photos(count_profile_photos(locked.id))
-        |> Repo.update()
-
-      # With its photos loaded, as soft_delete_artist/1 and
-      # restore_artist/1 return it: the pages showing it need them.
-      case result do
-        {:ok, updated} -> {:ok, Repo.preload(updated, [:artist_images])}
-        error -> error
+      if owner_not_active?(locked) do
+        {:error, :owner_not_active}
+      else
+        make_locked_artist_active(locked)
       end
     end)
+  end
+
+  defp make_locked_artist_active(locked) do
+    result =
+      locked
+      |> Artist.status_changeset(%{status: :active})
+      |> refuse_active_without_photos(count_profile_photos(locked.id))
+      |> Repo.update()
+
+    # With its photos loaded, as soft_delete_artist/1 and
+    # restore_artist/1 return it: the pages showing it need them.
+    case result do
+      {:ok, updated} -> {:ok, Repo.preload(updated, [:artist_images])}
+      error -> error
+    end
+  end
+
+  # True if the profile has an owner whose account is suspended or
+  # removed (or deleted). False for a profile with no owner.
+  defp owner_not_active?(%Artist{user_id: nil}), do: false
+
+  defp owner_not_active?(%Artist{} = artist) do
+    case owner_with_share_lock(artist) do
+      %{status: :active} -> false
+      _suspended_removed_or_missing -> true
+    end
+  end
+
+  # The profile's owner, read with a share lock held until the
+  # transaction ends (so the account can't be suspended or removed
+  # meanwhile: Accounts.suspend_user/1 waits); nil for no owner. Call it
+  # after locking the artist's row (the artist comes first, see "Lock
+  # order" above).
+  defp owner_with_share_lock(%Artist{user_id: nil}), do: nil
+
+  defp owner_with_share_lock(%Artist{user_id: user_id}) do
+    Accounts.User
+    |> where([u], u.id == ^user_id)
+    |> lock("FOR SHARE")
+    |> Repo.one()
   end
 
   # --- Activation and profile photos ----------------------------------
@@ -654,7 +698,7 @@ defmodule ArtsyNeighbor.Artists do
 
   Also cancels every open order (:requested or :confirmed) of the artist,
   each with a message from the platform to the buyer in the order's
-  conversation (Orders.cancel_open_orders_of_removed_artist/1). Those
+  conversation (Orders.cancel_open_orders_of_artist/2). Those
   messages are sent only once everything is saved. restore_artist/1
   doesn't bring the orders back.
 
@@ -681,7 +725,7 @@ defmodule ArtsyNeighbor.Artists do
         # cancelled orders, and every open conversation page with this
         # artist (the buyer's page then shows its warning).
         Orders.announce_order_events(events)
-        Conversations.announce_artist_removed(removed.id)
+        Conversations.announce_artist_changed(removed.id)
         {:ok, removed}
 
       {:error, reason} ->
@@ -694,7 +738,7 @@ defmodule ArtsyNeighbor.Artists do
   defp remove_locked_artist(locked) do
     cascade_products_status(locked.id, nil, :archived)
 
-    with {:ok, events} <- Orders.cancel_open_orders_of_removed_artist(locked.id),
+    with {:ok, events} <- Orders.cancel_open_orders_of_artist(locked.id, :profile_removed),
          {:ok, removed} <-
            locked |> Artist.status_changeset(%{status: :removed}) |> Repo.update() do
       {:ok, %{artist: Repo.preload(removed, [:artist_images]), events: events}}
@@ -753,6 +797,95 @@ defmodule ArtsyNeighbor.Artists do
   end
 
   @doc """
+  What a buyer writing to this artist must be warned about, if anything:
+
+    * `:profile_removed` - the profile has been removed from the site
+      (soft_delete_artist/1);
+    * `:account_problem` - the artist's user account is suspended (or
+      removed): they can't log in, so they can't read or answer
+      messages;
+    * `nil` - nothing.
+
+  Needs the artist's `:user` preloaded (a profile with no owner gets
+  `nil`). The conversation pages use it (ConversationLive.Show's
+  warning, ConversationLive.Index's label).
+  """
+  def warning_for_buyers(%Artist{status: :removed}), do: :profile_removed
+  def warning_for_buyers(%Artist{user: nil}), do: nil
+  def warning_for_buyers(%Artist{user: %{status: :active}}), do: nil
+  def warning_for_buyers(%Artist{user: %{status: _suspended_or_removed}}), do: :account_problem
+
+  @doc """
+  What an admin page says when activate_artist/1 or restore_artist/1
+  refuses with `{:error, :owner_not_active}`.
+  """
+  def owner_not_active_message do
+    "the artist's user account is suspended or removed; restore the account first."
+  end
+
+  @doc """
+  Hides the artist profile of a user whose account is being suspended
+  (Accounts.suspend_user/1). An :active profile goes :inactive and its
+  :available works :unavailable, as with deactivate_artist/1. Its open
+  orders are cancelled (also for a profile that was already :inactive),
+  each with a message from the platform to the buyer: "…, because there
+  is a problem with the artist's account"
+  (Orders.cancel_open_orders_of_artist/2). A :removed profile is left as
+  it is: its works were archived and its orders cancelled when it was
+  removed.
+
+  Restoring the account (Accounts.restore_user/1) doesn't undo any of
+  it: the artist makes the profile public again themselves
+  (activate_artist/1), and publishes each work again.
+
+  The artist's row is locked first and read again (see "Lock order"
+  above); the buyers are told once everything is saved. Returns
+  {:ok, artist}, {:error, :not_found} if the profile no longer exists,
+  or {:error, reason} if cancelling an order failed (then nothing is
+  changed).
+  """
+  def hide_artist_of_suspended_user(%Artist{} = artist) do
+    result =
+      Repo.transact(fn ->
+        case lock_artist_if_exists(artist.id) do
+          nil -> {:error, :not_found}
+          %Artist{status: :removed} = locked -> {:ok, %{artist: locked, events: []}}
+          locked -> hide_locked_artist(locked)
+        end
+      end)
+
+    case result do
+      {:ok, %{artist: hidden, events: events}} ->
+        # Only now, after the commit, are the buyers told: the cancelled
+        # orders, and every open conversation page with this artist (the
+        # buyer's page then shows its warning).
+        Orders.announce_order_events(events)
+        Conversations.announce_artist_changed(hidden.id)
+        {:ok, hidden}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # The work of hide_artist_of_suspended_user/1, inside its transaction,
+  # the artist's row already locked.
+  defp hide_locked_artist(locked) do
+    hidden =
+      if locked.status == :active do
+        cascade_available_products_to_unavailable(locked.id)
+        locked |> Artist.status_changeset(%{status: :inactive}) |> Repo.update()
+      else
+        {:ok, locked}
+      end
+
+    with {:ok, hidden} <- hidden,
+         {:ok, events} <- Orders.cancel_open_orders_of_artist(locked.id, :account_problem) do
+      {:ok, %{artist: hidden, events: events}}
+    end
+  end
+
+  @doc """
   Reverses soft_delete_artist/1, setting status back to :inactive — not
   :active, since restoring a removed profile shouldn't silently re-publish
   it. The vendor still has to actively re-activate from their dashboard.
@@ -769,21 +902,43 @@ defmodule ArtsyNeighbor.Artists do
 
   Also refuses (returns {:error, :user_missing}) if the artist's linked
   User account no longer exists. Nothing in the app can currently delete a
-  User, so this is a defensive guard, not a live check. It checks only
-  that the user exists, not the user's status — User status isn't
-  enforced anywhere yet. When it is, this guard should also require an
-  :active user; reactivating the user should be a separate step that
-  runs before this function, not inside it.
+  User, so this is a defensive guard, not a live check. And it refuses
+  ({:error, :owner_not_active}) while that account is suspended or
+  removed: the account is restored first (Accounts.restore_user/1), as
+  its own step.
+
+  Decided from the profile and the account as they are now (the
+  artist's row locked and read again, then the owner's read under a
+  share lock), not from the struct passed in; {:error, :not_found} if
+  the profile no longer exists.
   """
   def restore_artist(%Artist{status: :active}), do: {:error, :already_active}
 
   def restore_artist(%Artist{} = artist) do
-    case Accounts.get_user(artist.user_id) do
+    # The artist's row is locked first and read again, then the owner's
+    # account read under a share lock: removing the account at the same
+    # moment (Accounts.soft_delete_user/1) waits until this is saved, and
+    # then removes the restored profile again; or it came first, and the
+    # restore is refused.
+    Repo.transact(fn ->
+      case lock_artist_if_exists(artist.id) do
+        nil -> {:error, :not_found}
+        %Artist{status: :active} -> {:error, :already_active}
+        locked -> restore_locked_artist(locked)
+      end
+    end)
+  end
+
+  defp restore_locked_artist(locked) do
+    case owner_with_share_lock(locked) do
       nil ->
         {:error, :user_missing}
 
-      _user ->
-        case artist |> Artist.status_changeset(%{status: :inactive}) |> Repo.update() do
+      %{status: user_status} when user_status != :active ->
+        {:error, :owner_not_active}
+
+      _active_user ->
+        case locked |> Artist.status_changeset(%{status: :inactive}) |> Repo.update() do
           # Preloaded for the same reason soft_delete_artist/1 preloads it:
           # the admin index's stream_insert renders artist.artist_images
           # directly.

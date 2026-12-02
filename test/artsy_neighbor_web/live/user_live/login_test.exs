@@ -31,6 +31,25 @@ defmodule ArtsyNeighborWeb.UserLive.LoginTest do
                "login"
     end
 
+    test "sends nothing to a suspended user, and says the usual", %{conn: conn} do
+      user = user_fixture()
+
+      {:ok, _} =
+        user
+        |> ArtsyNeighbor.Accounts.User.status_changeset(%{status: :suspended})
+        |> ArtsyNeighbor.Repo.update()
+
+      {:ok, lv, _html} = live(conn, ~p"/users/log-in")
+
+      {:ok, _lv, html} =
+        form(lv, "#login_form_magic", user: %{email: user.email})
+        |> render_submit()
+        |> follow_redirect(conn, ~p"/users/log-in")
+
+      assert html =~ "If your email is in our system"
+      refute ArtsyNeighbor.Repo.get_by(ArtsyNeighbor.Accounts.UserToken, user_id: user.id)
+    end
+
     test "does not disclose if user is registered", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/users/log-in")
 

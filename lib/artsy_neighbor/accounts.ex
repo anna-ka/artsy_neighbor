@@ -7,6 +7,9 @@ defmodule ArtsyNeighbor.Accounts do
   alias ArtsyNeighbor.Repo
 
   alias ArtsyNeighbor.Accounts.{User, UserToken, UserNotifier, Admin}
+  alias ArtsyNeighbor.Artists
+  alias ArtsyNeighbor.Conversations
+  alias ArtsyNeighbor.Orders
 
   ## Database getters
 
@@ -67,6 +70,26 @@ defmodule ArtsyNeighbor.Accounts do
       when is_binary(email) and is_binary(password) do
     user = Repo.get_by(User, email: email)
     if User.valid_password?(user, password), do: user
+  end
+
+  @doc """
+  Checks a log-in with email and password (the log-in form). Returns
+
+    * `{:ok, user}` - the password is right and the account is `:active`;
+    * `{:error, :suspended}` or `{:error, :removed}` - the password is
+      right, but the account is suspended or removed. Only said after
+      the right password, so it tells nothing to someone who doesn't
+      know it;
+    * `{:error, :invalid_credentials}` - no such email, or the wrong
+      password (the page doesn't say which).
+  """
+  def check_password_login(email, password) when is_binary(email) and is_binary(password) do
+    case get_user_by_email_and_password(email, password) do
+      nil -> {:error, :invalid_credentials}
+      %User{status: :active} = user -> {:ok, user}
+      %User{status: :suspended} -> {:error, :suspended}
+      %User{status: :removed} -> {:error, :removed}
+    end
   end
 
   @doc """
@@ -326,8 +349,14 @@ defmodule ArtsyNeighbor.Accounts do
 
   Returns `{:ok, email}`, or `{:error, reason}` when the email couldn't
   be sent (see `ArtsyNeighbor.Mailer.send_email/3`); its token is then
-  deleted again.
+  deleted again. Sends nothing to a suspended or removed user
+  (`{:error, :not_active}`): they can't log in.
   """
+  def deliver_login_instructions(%User{status: status}, _magic_link_url_fun)
+      when status != :active do
+    {:error, :not_active}
+  end
+
   def deliver_login_instructions(%User{} = user, magic_link_url_fun)
       when is_function(magic_link_url_fun, 1) do
     {encoded_token, user_token} = UserToken.build_email_token(user, "login")
@@ -352,6 +381,222 @@ defmodule ArtsyNeighbor.Accounts do
   def delete_user_session_token(token) do
     Repo.delete_all(from(UserToken, where: [token: ^token, context: "session"]))
     :ok
+  end
+
+  ## Suspending, removing and restoring a user
+  #
+  # A user's status (User.status) is :active, :suspended (an admin's
+  # step, e.g. after a report, meant to be temporary) or :removed (the
+  # account is gone, as far as its owner is concerned). Only an :active
+  # user can log in or stay logged in: the session and magic-link token
+  # queries (UserToken) find only :active users, check_password_login/2
+  # refuses the others, and deliver_login_instructions/2 sends them
+  # nothing.
+  #
+  # suspend_user/1 and soft_delete_user/1 work in three steps, each saved
+  # on its own (not one transaction: removing an artist profile tells the
+  # buyers once it is saved, and locks the artist's row first, before
+  # anything else; see "Lock order" in Artists):
+  #   1. the user's status changes and all their tokens are deleted:
+  #      from now on they can't log in, place an order
+  #      (Orders.create_order/4 checks the account) or load a page as
+  #      themselves. The tokens are returned, and the caller passes them
+  #      to ArtsyNeighborWeb.UserAuth.disconnect_sessions/1, which closes
+  #      the pages they have open (as a password change does): an open
+  #      page doesn't check the account again by itself;
+  #   2. their artist profile, if they have one: removing the user
+  #      removes it (Artists.soft_delete_artist/1); suspending hides it
+  #      (Artists.hide_artist_of_suspended_user/1). Either way its open
+  #      orders are cancelled;
+  #   3. their open orders as a buyer are cancelled
+  #      (Orders.cancel_open_orders_of_buyer/1).
+  # If step 1 fails, nothing has changed: {:error, reason}. If step 2
+  # or 3 fails, the account is already closed: {:error, reason, tokens},
+  # still with the tokens, so the caller closes the pages all the same.
+  # Calling the function again repeats the steps and finishes the job
+  # (each step can be run twice).
+  #
+  # While the account isn't :active, a buyer writing to the user's
+  # artist profile sees a warning (Artists.warning_for_buyers/1).
+  #
+  # restore_user/1 brings back only the account. The profile and the
+  # orders stay as they are: the artist makes a hidden profile public
+  # again themselves, and an admin restores a removed profile
+  # (Artists.restore_artist/1, which refuses while the account is not
+  # :active).
+  #
+  # No page calls these yet: an admin uses them from the server console
+  # (ArtsyNeighbor.Release, docs/deploy.md section 6).
+
+  @doc """
+  Suspends a user's account (status `:suspended`) and closes what they
+  have open; see "Suspending, removing and restoring a user" above.
+  Their artist profile, if any, is hidden (`:inactive`, works
+  `:unavailable`) and its open orders cancelled; their open orders as a
+  buyer are cancelled too.
+
+  Returns `{:ok, %{user: user, artist: artist_or_nil,
+  buyer_orders_cancelled: count, tokens: tokens}}`; pass `tokens` to
+  `ArtsyNeighborWeb.UserAuth.disconnect_sessions/1`. When nothing was
+  changed: `{:error, :not_found}` if the user no longer exists, or
+  `{:error, :removed}` for a removed account (restore it first if it
+  should be suspended instead). When the account was suspended but a
+  later step failed: `{:error, reason, tokens}`; disconnect the tokens
+  too, and call it again to finish.
+  """
+  def suspend_user(%User{} = user) do
+    close_account(user, :suspended)
+  end
+
+  @doc """
+  Removes a user's account (status `:removed`; nothing is deleted) and
+  closes what they have open; see "Suspending, removing and restoring a
+  user" above. Their artist profile, if any, is removed
+  (`Artists.soft_delete_artist/1`: works archived, open orders
+  cancelled); their open orders as a buyer are cancelled too.
+
+  Returns the same as `suspend_user/1` (including
+  `{:error, reason, tokens}`), except that it also works on a suspended
+  account (never `{:error, :removed}`).
+  """
+  def soft_delete_user(%User{} = user) do
+    close_account(user, :removed)
+  end
+
+  @doc """
+  Makes a suspended or removed account `:active` again, so its owner can
+  log in. Brings back nothing else: see "Suspending, removing and
+  restoring a user" above. Deletes any tokens left from before (so an
+  old session can't come back to life) and returns them.
+
+  Returns `{:ok, %{user: user, tokens: tokens}}`,
+  `{:error, :already_active}`, or `{:error, :not_found}`.
+  """
+  def restore_user(%User{} = user) do
+    result =
+      Repo.transact(fn ->
+        case lock_user(user.id) do
+          nil -> {:error, :not_found}
+          %User{status: :active} -> {:error, :already_active}
+          locked -> reopen_locked_account(locked)
+        end
+      end)
+
+    with {:ok, %{user: restored}} <- result do
+      announce_artist_of(restored)
+      result
+    end
+  end
+
+  # The work of restore_user/1, its row already locked. The old tokens
+  # go in the same transaction, before the status: a session started
+  # the moment the account is :active again is a new one, and stays.
+  defp reopen_locked_account(locked) do
+    tokens = delete_all_tokens(locked.id)
+
+    with {:ok, restored} <- locked |> User.status_changeset(%{status: :active}) |> Repo.update() do
+      {:ok, %{user: restored, tokens: tokens}}
+    end
+  end
+
+  # Open conversation pages with the user's artist profile, if any, take
+  # away the buyer's warning about the account
+  # (Conversations.announce_artist_changed/1).
+  defp announce_artist_of(user) do
+    case Artists.get_artist_by_user_id(user.id) do
+      nil -> :ok
+      artist -> Conversations.announce_artist_changed(artist.id)
+    end
+  end
+
+  # The three steps of suspend_user/1 and soft_delete_user/1.
+  defp close_account(user, new_status) do
+    with {:ok, %{user: closed, tokens: tokens}} <- change_closed_status(user.id, new_status) do
+      finish_closing(closed, tokens)
+    end
+  end
+
+  # Steps 2 and 3. The account is already closed and its tokens deleted,
+  # so an error here still returns the tokens, for the caller to close
+  # the user's pages. Also when a step crashes (e.g. the database refuses
+  # a change): `rescue` turns the crash into {:error, exception, tokens}
+  # instead of losing the tokens with it.
+  defp finish_closing(closed, tokens) do
+    with {:ok, artist} <- close_artist_profile(closed),
+         {:ok, cancelled} <- Orders.cancel_open_orders_of_buyer(closed.id) do
+      {:ok, %{user: closed, artist: artist, buyer_orders_cancelled: cancelled, tokens: tokens}}
+    else
+      {:error, reason} -> {:error, reason, tokens}
+    end
+  rescue
+    exception -> {:error, exception, tokens}
+  end
+
+  # Step 1: the status, decided from the user's row as it is now, and the
+  # tokens, in the same transaction.
+  defp change_closed_status(user_id, new_status) do
+    Repo.transact(fn ->
+      case lock_user(user_id) do
+        nil ->
+          {:error, :not_found}
+
+        %User{status: :removed} when new_status == :suspended ->
+          {:error, :removed}
+
+        locked ->
+          close_locked_account(locked, new_status)
+      end
+    end)
+  end
+
+  defp close_locked_account(locked, new_status) do
+    with {:ok, closed} <- locked |> User.status_changeset(%{status: new_status}) |> Repo.update() do
+      {:ok, %{user: closed, tokens: delete_all_tokens(closed.id)}}
+    end
+  end
+
+  # Step 2: the user's artist profile. {:ok, artist} as it is now, or
+  # {:ok, nil} for a user without one (also if it was deleted meanwhile).
+  defp close_artist_profile(user) do
+    case Artists.get_artist_by_user_id(user.id) do
+      nil -> {:ok, nil}
+      artist -> close_profile_of(artist, user.status)
+    end
+  end
+
+  # An already removed profile stays as it is (its orders were cancelled
+  # when it was removed).
+  defp close_profile_of(%{status: :removed} = artist, _user_status), do: {:ok, artist}
+
+  defp close_profile_of(artist, user_status) do
+    result =
+      case user_status do
+        :removed -> Artists.soft_delete_artist(artist)
+        :suspended -> Artists.hide_artist_of_suspended_user(artist)
+      end
+
+    case result do
+      {:error, :not_found} -> {:ok, nil}
+      other -> other
+    end
+  end
+
+  # Locks the user's row until the transaction ends and reads it again;
+  # nil if the user no longer exists.
+  defp lock_user(user_id) do
+    User
+    |> where([u], u.id == ^user_id)
+    |> lock("FOR UPDATE")
+    |> Repo.one()
+  end
+
+  # Deletes every token of the user (sessions, log-in links,
+  # email-change links) and returns them.
+  defp delete_all_tokens(user_id) do
+    {_count, tokens} =
+      Repo.delete_all(from(t in UserToken, where: t.user_id == ^user_id, select: t))
+
+    tokens
   end
 
   ## Token helper

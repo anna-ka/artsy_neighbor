@@ -76,6 +76,27 @@ defmodule ArtsyNeighborWeb.AdminArtistFormTest do
     assert length(restored.artist_images) == 1
   end
 
+  # Audit S-8, commit B: the account comes back first.
+  test "a removed profile of a removed account isn't restored, and the page says why",
+       %{conn: conn} do
+    artist = artist_fixture()
+
+    {:ok, _} =
+      ArtsyNeighbor.Accounts.soft_delete_user(ArtsyNeighbor.Accounts.get_user!(artist.user_id))
+
+    {:ok, view, _html} = live(conn, ~p"/admin/artists/#{artist}/edit")
+
+    {:ok, _view, html} =
+      view
+      |> form("#artist_form", artist: %{status: "inactive"})
+      |> render_submit()
+      |> follow_redirect(conn, ~p"/admin/artists/#{artist}/edit")
+
+    assert html =~ "couldn&#39;t be restored"
+    assert html =~ "suspended or removed; restore the account first."
+    assert Artists.get_artist!(artist.id).status == :removed
+  end
+
   test "activating without a photo saves the profile but not the status, and says why",
        %{conn: conn} do
     artist = artist_fixture(%{status: :inactive})

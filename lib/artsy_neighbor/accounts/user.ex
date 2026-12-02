@@ -14,9 +14,10 @@ defmodule ArtsyNeighbor.Accounts.User do
 
     # :suspended — an admin action (e.g. after moderation), expected to be
     # temporary. :removed — the account is gone from the user's point of
-    # view (self- or admin-removed). Nothing enforces either yet: a
-    # non-:active user can still log in until the auth pipeline checks
-    # this (see NOTES.md).
+    # view (self- or admin-removed). Only an :active user can log in or
+    # stay logged in. Changed only through Accounts.suspend_user/1,
+    # soft_delete_user/1 and restore_user/1 (see "Suspending, removing
+    # and restoring a user" in Accounts).
     field :status, Ecto.Enum, values: [:active, :suspended, :removed], default: :active
     field :status_changed_at, :utc_datetime
 
