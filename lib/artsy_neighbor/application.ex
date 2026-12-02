@@ -20,6 +20,9 @@ defmodule ArtsyNeighbor.Application do
       # Runs small background jobs that no page waits for, e.g. deleting
       # the files of deleted photos (Images.delete_files/1).
       {Task.Supervisor, name: ArtsyNeighbor.TaskSupervisor},
+      # The counts for the rate limits (ArtsyNeighbor.RateLimit), in
+      # memory; finished time windows are cleared every 10 minutes.
+      {ArtsyNeighbor.RateLimit.Counter, clean_period: :timer.minutes(10)},
       # Start a worker by calling: ArtsyNeighbor.Worker.start_link(arg)
       # {ArtsyNeighbor.Worker, arg},
       # Start to serve requests, typically the last entry

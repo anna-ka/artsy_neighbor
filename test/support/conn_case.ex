@@ -33,7 +33,20 @@ defmodule ArtsyNeighborWeb.ConnCase do
 
   setup tags do
     ArtsyNeighbor.DataCase.setup_sandbox(tags)
-    {:ok, conn: Phoenix.ConnTest.build_conn()}
+
+    # Each test gets its own IP address. The rate limits count per IP
+    # (ArtsyNeighbor.RateLimit) and their counts are shared by all the
+    # tests running at once, so with one address for all, the tests
+    # would use up each other's limits.
+    conn = %{Phoenix.ConnTest.build_conn() | remote_ip: unique_ip()}
+
+    {:ok, conn: conn}
+  end
+
+  @doc "A different IPv4 address (in 10.x.x.x) each time it's called."
+  def unique_ip do
+    n = System.unique_integer([:positive])
+    {10, rem(div(n, 65_536), 256), rem(div(n, 256), 256), rem(n, 256)}
   end
 
   @doc """

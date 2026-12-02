@@ -1026,6 +1026,87 @@ which is mechanical and done once, up front.
         photos saved: checking is the costly part (CPU, ~400 MB, one of
         two Limiter slots), and pick → ✕ → pick again never saves
         anything, so a limit on saves alone wouldn't stop it.
+        *Plan agreed 2026-12-02:* all numbers in one module,
+        `ArtsyNeighbor.RateLimit` (easy to find and change), checked by
+        the pages / the log-in controller (where the IP is known). The
+        client IP: a plug in the `:browser` pipeline works it out
+        (`fly-client-ip` only where configured, i.e. on Fly; the
+        connection's address elsewhere) and keeps it in the signed
+        session, where LiveViews read it. An address is counted before
+        it's looked up, so a refusal doesn't tell whether an account
+        exists. Refusals log the kind of limit (and user id), never an
+        email or IP. Counts live in memory: a restart resets them.
+        Each counter's window starts at its first attempt (Hammer's
+        `:fix_window_per_key`; chosen while building it: "try again
+        in N minutes" is then exact, and the tests can't hit a window
+        boundary). Limits:
+        - password log-in: 10 / 15 min per address (per address and
+          IP after her review, see below), 50 / 15 min per IP
+          (generous: libraries, seniors' centres share one IP);
+        - "email me a log-in link": 3 / 15 min per address (likewise),
+          20 / hour per IP;
+        - email-change emails: 3 / 15 min per user;
+        - registrations: 5 / hour per IP;
+        - messages: 20 / minute and 300 / day per user (not system
+          messages);
+        - new conversations (also via "Request to buy"): 20 / hour per
+          user;
+        - reports: 10 / hour per user;
+        - photos checked on pick: 100 / hour per account.
+        Two commits: (1) Hammer, client IP, log-in / login emails /
+        email change / registration; (2) messages, conversations,
+        reports, photos.
+        *Commit 1 done 2026-12-02:* `ArtsyNeighbor.RateLimit` (the
+        table `@limits`; `check/2`, and `check_without_counting/2` +
+        `record/2` for registration, where only accounts made count),
+        `RateLimit.Counter` (Hammer), `ArtsyNeighborWeb.Plugs.ClientIp`
+        (`:client_ip_header` set in `runtime.exs` for prod). A password
+        change logs in again without being counted. Tests get their
+        own IP each (`ConnCase.unique_ip/0`). Tests:
+        `rate_limit_test.exs`, `client_ip_test.exs`,
+        `rate_limits_test.exs`.
+        *From her /code-review (8 findings, all fixed in the same
+        commit):* an address is kept only as its SHA-256 fingerprint
+        (a very long typed address can't fill memory); a refused
+        attempt counts nowhere (so retries while refused don't use up
+        other counters or memory); a stranger can't lock someone out
+        with a few tries: the tight limits are now per **address and
+        IP** (password 10 / 15 min, links 3 / 15 min), plus a high
+        ceiling per address from anywhere (password 50 / hour, links
+        10 / hour); per IP unchanged. Someone determined, with many
+        IPs, can still block an address for a while by going over the
+        ceiling (accepted; with links, the owner still gets the
+        emails and can use them). Email-change emails count only when
+        sent (failed sends on the preview don't end in "too many").
+        One log warning when a counter fills, none for the refusals
+        after it. A LiveView with no IP in its session (page opened
+        before the deploy, or no cookie) asks the visitor to reload
+        instead of sharing one "unknown" counter (no test: a test
+        page always gets the IP). The log-in controller sends a
+        request with a field missing or not text back to the log-in
+        page instead of a 500 (was already so before S-6). The `&`
+        shorthand in the login link replaced with `fn`.
+     5. *Added 2026-12-02 (developer's decision): right after S-6,*
+        **update the dependencies with security advisories.** `mix
+        deps.get` (while adding Hammer) reported:
+        - HIGH: `phoenix` 1.8.16 (EEF-CVE-2026-129344, -128361),
+          `ex_aws` 2.7.0 (-59698 `..` in S3 keys, -59697), `ex_aws_s3`
+          2.5.9 (-63583), `db_connection` 2.10.2 (-133555);
+        - MEDIUM/LOW: the other `ex_aws` / `ex_aws_s3` ones (key and
+          header injection), `phoenix_live_view` 1.2.13 (-126334),
+          `plug` 1.20.3 (-120287, multipart length), `idna` 7.1.0
+          (-117678).
+        Newer versions exist for most (phoenix 1.8.17, LiveView
+        1.2.15, ex_aws 2.8.3, ex_aws_s3 2.6.1; see `mix
+        hex.outdated`). To do: read each advisory (osv.dev) and check
+        whether it touches how we use the package (e.g. our S3 keys
+        are made by `Images`, never typed), update with
+        `mix deps.update`, read the changelogs for breaking changes
+        (ex_aws_s3 2.6 is a minor version up), run precommit and the
+        prod compile, and try photo upload and delete on dev and on
+        the Fly preview (Tigris). One commit, on its own. Later:
+        `mix deps.get` shows advisories every time; a regular check
+        (`mix hex.audit` / `mix deps.audit` in precommit) is S-17.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`

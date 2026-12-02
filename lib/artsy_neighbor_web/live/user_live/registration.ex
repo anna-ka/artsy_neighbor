@@ -7,6 +7,8 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
 
   alias ArtsyNeighbor.Accounts
   alias ArtsyNeighbor.Accounts.User
+  alias ArtsyNeighbor.RateLimit
+  alias ArtsyNeighborWeb.Plugs.ClientIp
 
   @impl true
   def render(assigns) do
@@ -59,9 +61,12 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
     {:ok, redirect(socket, to: ArtsyNeighborWeb.UserAuth.signed_in_path(socket))}
   end
 
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
     # changeset = Accounts.change_user_email(%User{}, %{}, validate_unique: false)
     changeset = Accounts.change_user_registration(%User{}, %{})
+
+    # For the limit on new accounts per IP (see "save").
+    socket = assign(socket, :client_ip, ClientIp.from_session(session))
 
     {:ok, assign_form(socket, changeset), temporary_assigns: [form: nil]}
   end
@@ -69,9 +74,65 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
   @impl true
   # The form's fields always come as a map; anything else (only a
   # hand-made event) falls through to the catch-all below.
+  #
+  # Only accounts actually made count towards the limit per IP
+  # (RateLimit, :registration): a try with a mistake in the form
+  # doesn't use it up.
+  #
+  # Without the visitor's IP (see ClientIp.from_session/1) no account is
+  # made: the page asks for a reload.
   def handle_event("save", %{"user" => user_params}, socket) when is_map(user_params) do
-    case Accounts.register_user(form_fields(user_params)) do
+    fields = form_fields(user_params)
+
+    case socket.assigns.client_ip do
+      nil -> refuse(socket, fields, ClientIp.reload_message())
+      ip -> register_if_allowed(socket, fields, ip)
+    end
+  end
+
+  def handle_event("validate", %{"user" => user_params}, socket) when is_map(user_params) do
+    changeset = Accounts.change_user_registration(%User{}, form_fields(user_params))
+    {:noreply, assign_form(socket, Map.put(changeset, :action, :validate))}
+  end
+
+  # Any other event, or one of the above with its fields missing or not
+  # a map (only a hand-made event can be like that), is logged and
+  # ignored instead of crashing the page. Logs only the event's name.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
+  end
+
+  defp register_if_allowed(socket, fields, ip) do
+    ids = [ip: ip]
+
+    case RateLimit.check_without_counting(:registration, ids) do
+      :ok ->
+        register(socket, fields, ids)
+
+      {:error, {:rate_limited, ms_left}} ->
+        error =
+          "Several accounts have been made from this internet connection in a short while. " <>
+            "Please try again #{RateLimit.try_again_text(ms_left)}."
+
+        refuse(socket, fields, error)
+    end
+  end
+
+  # No account made: the message, and the form as it was typed.
+  defp refuse(socket, fields, message) do
+    changeset = Accounts.change_user_registration(%User{}, fields)
+
+    {:noreply,
+     socket
+     |> put_flash(:error, message)
+     |> assign_form(changeset)}
+  end
+
+  defp register(socket, fields, ids) do
+    case Accounts.register_user(fields) do
       {:ok, user} ->
+        RateLimit.record(:registration, ids)
+
         # The account exists either way; only the message differs.
         # Sending can fail (on the deployed site it always does until
         # real mail is set up); "Log in with email" sends a new
@@ -101,18 +162,6 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_form(socket, changeset)}
     end
-  end
-
-  def handle_event("validate", %{"user" => user_params}, socket) when is_map(user_params) do
-    changeset = Accounts.change_user_registration(%User{}, form_fields(user_params))
-    {:noreply, assign_form(socket, Map.put(changeset, :action, :validate))}
-  end
-
-  # Any other event, or one of the above with its fields missing or not
-  # a map (only a hand-made event can be like that), is logged and
-  # ignored instead of crashing the page. Logs only the event's name.
-  def handle_event(event, _params, socket) do
-    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   defp assign_form(socket, %Ecto.Changeset{} = changeset) do

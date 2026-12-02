@@ -186,6 +186,13 @@ doesn't cost real efficiency.
   a new changeset for a form needs a line in its `changesets/0`. (Text
   the server builds from typed fields, like a pick-up event's body, only
   removes null characters: its parts already have limits.)
+- Rate limits: every limit is one line of the table `@limits` in
+  `lib/artsy_neighbor/rate_limit.ex` (change numbers only there).
+  Pages and the log-in controller call `RateLimit.check/2` before the
+  action; per-IP limits take the address from
+  `ArtsyNeighborWeb.Plugs.ClientIp` (`conn.assigns.client_ip`, or
+  `ClientIp.from_session/1` in a LiveView's `mount`). Never log the
+  email or IP of a refusal.
 - Back navigation uses `return_to` + `return_label` query params rather than
   browser history. Pages read them only through
   `ArtsyNeighborWeb.Params.parse_back_link/1` (a path on this site, and a

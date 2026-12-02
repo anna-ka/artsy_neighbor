@@ -78,7 +78,9 @@ defmodule ArtsyNeighbor.MixProject do
       # sweet_xml reads S3's XML replies (e.g. the list of files to delete).
       {:ex_aws, "~> 2.7"},
       {:ex_aws_s3, "~> 2.5"},
-      {:sweet_xml, "~> 0.7"}
+      {:sweet_xml, "~> 0.7"},
+      # Rate limits (counts kept in memory, see ArtsyNeighbor.RateLimit).
+      {:hammer, "~> 7.6"}
     ]
   end
 

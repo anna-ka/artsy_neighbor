@@ -2,6 +2,8 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighbor.Accounts
+  alias ArtsyNeighbor.RateLimit
+  alias ArtsyNeighborWeb.Plugs.ClientIp
   alias ArtsyNeighborWeb.UnexpectedEvent
 
   import ArtsyNeighborWeb.Params, only: [form_fields: 1]
@@ -96,14 +98,20 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
   end
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
     email =
       Phoenix.Flash.get(socket.assigns.flash, :email) ||
         get_in(socket.assigns, [:current_scope, Access.key(:user), Access.key(:email)])
 
     form = to_form(%{"email" => email}, as: "user")
 
-    {:ok, assign(socket, form: form, trigger_submit: false)}
+    {:ok,
+     assign(socket,
+       form: form,
+       trigger_submit: false,
+       # For the limit on log-in emails per IP (see send_login_link/2).
+       client_ip: ClientIp.from_session(session)
+     )}
   end
 
   @impl true
@@ -132,21 +140,38 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
     UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
+  # Counted per address and per IP before the address is looked up
+  # (RateLimit, :login_link), so a refusal says nothing about whether
+  # the account exists. Without the visitor's IP (see
+  # ClientIp.from_session/1) nothing is sent: the page asks for a reload.
+  defp send_login_link(%{assigns: %{client_ip: nil}} = socket, _email) do
+    {:noreply, put_flash(socket, :error, ClientIp.reload_message())}
+  end
+
   defp send_login_link(socket, email) do
-    if user = Accounts.get_user_by_email(email) do
-      Accounts.deliver_login_instructions(
-        user,
-        &url(~p"/users/log-in/#{&1}")
-      )
+    case RateLimit.check(:login_link, address: email, ip: socket.assigns.client_ip) do
+      :ok ->
+        if user = Accounts.get_user_by_email(email) do
+          login_url = fn token -> url(~p"/users/log-in/#{token}") end
+          Accounts.deliver_login_instructions(user, login_url)
+        end
+
+        info =
+          "If your email is in our system, you will receive instructions for logging in shortly."
+
+        {:noreply,
+         socket
+         |> put_flash(:info, info)
+         |> push_navigate(to: ~p"/users/log-in")}
+
+      {:error, {:rate_limited, ms_left}} ->
+        error =
+          "You've asked for several log-in emails in a short while. " <>
+            "Please look for the ones already sent (also in your spam folder), " <>
+            "or try again #{RateLimit.try_again_text(ms_left)}."
+
+        {:noreply, put_flash(socket, :error, error)}
     end
-
-    info =
-      "If your email is in our system, you will receive instructions for logging in shortly."
-
-    {:noreply,
-     socket
-     |> put_flash(:info, info)
-     |> push_navigate(to: ~p"/users/log-in")}
   end
 
   # The notice about the dev mailbox, only where that page exists: the

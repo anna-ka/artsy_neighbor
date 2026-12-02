@@ -2,6 +2,7 @@ defmodule ArtsyNeighborWeb.UserSessionController do
   use ArtsyNeighborWeb, :controller
 
   alias ArtsyNeighbor.Accounts
+  alias ArtsyNeighbor.RateLimit
   alias ArtsyNeighborWeb.UserAuth
 
   def create(conn, %{"_action" => "confirmed"} = params) do
@@ -13,7 +14,8 @@ defmodule ArtsyNeighborWeb.UserSessionController do
   end
 
   # magic link login
-  defp create(conn, %{"user" => %{"token" => token} = user_params}, info) do
+  defp create(conn, %{"user" => %{"token" => token} = user_params}, info)
+       when is_binary(token) do
     case Accounts.login_user_by_magic_link(token) do
       {:ok, {user, tokens_to_disconnect}} ->
         UserAuth.disconnect_sessions(tokens_to_disconnect)
@@ -29,8 +31,42 @@ defmodule ArtsyNeighborWeb.UserSessionController do
     end
   end
 
-  # email + password login
-  defp create(conn, %{"user" => user_params}, info) do
+  # email + password login. Counted per address and per IP before the
+  # password is checked (RateLimit, :password_login), so guessing is
+  # slow; a refusal says nothing about whether the account exists.
+  defp create(conn, %{"user" => %{"email" => email, "password" => password} = user_params}, info)
+       when is_binary(email) and is_binary(password) do
+    ids = [address: email, ip: conn.assigns.client_ip]
+
+    case RateLimit.check(:password_login, ids) do
+      :ok ->
+        log_in_with_password(conn, user_params, info)
+
+      {:error, {:rate_limited, ms_left}} ->
+        message =
+          "You've tried to log in many times in a short while. " <>
+            "Please try again #{RateLimit.try_again_text(ms_left)}."
+
+        conn
+        |> put_flash(:error, message)
+        |> put_flash(:email, String.slice(email, 0, 160))
+        |> redirect(to: ~p"/users/log-in")
+    end
+  end
+
+  # Anything else: a field missing, or not text (only a hand-made
+  # request can be like that). Back to the log-in page, as for a wrong
+  # password, instead of an error page.
+  defp create(conn, _params, _info) do
+    conn
+    |> put_flash(:error, "Invalid email or password")
+    |> redirect(to: ~p"/users/log-in")
+  end
+
+  # Checks the password and logs in. Also used right after a password
+  # change (update_password/2), which isn't counted: the user has just
+  # typed their current password in a logged-in session.
+  defp log_in_with_password(conn, user_params, info) do
     %{"email" => email, "password" => password} = user_params
 
     case Accounts.check_password_login(email, password) do
@@ -70,7 +106,7 @@ defmodule ArtsyNeighborWeb.UserSessionController do
     "Your account has been removed. Please contact us if you think this is a mistake."
   end
 
-  def update_password(conn, %{"user" => user_params} = params) do
+  def update_password(conn, %{"user" => user_params}) do
     user = conn.assigns.current_scope.user
     true = Accounts.sudo_mode?(user)
     {:ok, {_user, expired_tokens}} = Accounts.update_user_password(user, user_params)
@@ -80,7 +116,7 @@ defmodule ArtsyNeighborWeb.UserSessionController do
 
     conn
     |> put_session(:user_return_to, ~p"/users/settings")
-    |> create(params, "Password updated successfully!")
+    |> log_in_with_password(user_params, "Password updated successfully!")
   end
 
   def delete(conn, _params) do

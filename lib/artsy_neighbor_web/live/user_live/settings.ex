@@ -4,6 +4,7 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
   on_mount {ArtsyNeighborWeb.UserAuth, :require_sudo_mode}
 
   alias ArtsyNeighbor.Accounts
+  alias ArtsyNeighbor.RateLimit
   alias ArtsyNeighborWeb.UnexpectedEvent
 
   import ArtsyNeighborWeb.Params, only: [form_fields: 1]
@@ -128,29 +129,7 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
 
     case Accounts.change_user_email(user, user_params) do
       %{valid?: true} = changeset ->
-        confirm_url = fn token -> url(~p"/users/settings/confirm-email/#{token}") end
-
-        sent =
-          Accounts.deliver_user_update_email_instructions(
-            Ecto.Changeset.apply_action!(changeset, :insert),
-            user.email,
-            confirm_url
-          )
-
-        case sent do
-          {:ok, _email} ->
-            info = "A link to confirm your email change has been sent to the new address."
-            {:noreply, put_flash(socket, :info, info)}
-
-          {:error, _reason} ->
-            # The address only changes when the link is used, so it
-            # hasn't changed; Accounts has already deleted the token.
-            error =
-              "We couldn't send the email to confirm the new address, " <>
-                "so your email address was not changed. Please try again later."
-
-            {:noreply, put_flash(socket, :error, error)}
-        end
+        send_email_change_link(socket, user, changeset)
 
       changeset ->
         {:noreply, assign(socket, :email_form, to_form(changeset, action: :insert))}
@@ -200,4 +179,44 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
   # every page gets, see `ArtsyNeighborWeb.live_view/0`.)
   @impl true
   def handle_info({:email, _email}, socket), do: {:noreply, socket}
+
+  # Limited per user (RateLimit, :email_change): each try sends an email
+  # to whatever address was typed. Only emails actually sent count, so
+  # failed sends don't end in "you've asked for several emails".
+  defp send_email_change_link(socket, user, changeset) do
+    case RateLimit.check_without_counting(:email_change, user: user.id) do
+      :ok ->
+        confirm_url = fn token -> url(~p"/users/settings/confirm-email/#{token}") end
+
+        sent =
+          Accounts.deliver_user_update_email_instructions(
+            Ecto.Changeset.apply_action!(changeset, :insert),
+            user.email,
+            confirm_url
+          )
+
+        case sent do
+          {:ok, _email} ->
+            RateLimit.record(:email_change, user: user.id)
+            info = "A link to confirm your email change has been sent to the new address."
+            {:noreply, put_flash(socket, :info, info)}
+
+          {:error, _reason} ->
+            # The address only changes when the link is used, so it
+            # hasn't changed; Accounts has already deleted the token.
+            error =
+              "We couldn't send the email to confirm the new address, " <>
+                "so your email address was not changed. Please try again later."
+
+            {:noreply, put_flash(socket, :error, error)}
+        end
+
+      {:error, {:rate_limited, ms_left}} ->
+        error =
+          "You've asked for several confirmation emails in a short while. " <>
+            "Please try again #{RateLimit.try_again_text(ms_left)}."
+
+        {:noreply, put_flash(socket, :error, error)}
+    end
+  end
 end

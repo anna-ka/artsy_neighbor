@@ -6,6 +6,8 @@ defmodule ArtsyNeighborWeb.Router do
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
+    # The visitor's IP, for the rate limits (kept in the session too).
+    plug ArtsyNeighborWeb.Plugs.ClientIp
     plug :fetch_live_flash
     plug :put_root_layout, html: {ArtsyNeighborWeb.Layouts, :root}
     plug :protect_from_forgery

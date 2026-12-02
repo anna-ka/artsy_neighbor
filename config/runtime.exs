@@ -84,6 +84,11 @@ if config_env() == :prod do
     username: site_username,
     password: site_password
 
+  # The visitor's address for the rate limits: on Fly every request
+  # comes through Fly's proxy, which puts it in this header
+  # (ArtsyNeighborWeb.Plugs.ClientIp). Only trusted here, behind Fly.
+  config :artsy_neighbor, :client_ip_header, "fly-client-ip"
+
   # Photo storage on Tigris (ArtsyNeighbor.Storage.S3, docs/tigris.md).
   # `fly storage create` sets BUCKET_NAME (our public bucket),
   # AWS_ENDPOINT_URL_S3 and the key (AWS_ACCESS_KEY_ID,

@@ -174,6 +174,32 @@ defmodule ArtsyNeighborWeb.MailFailureTest do
       assert log =~ "Email change_email_link (user_id=#{user.id}) was not sent"
       refute log =~ "/users/settings/confirm-email/"
     end
+
+    # Rate limit (RateLimit, :email_change): only emails sent count, so
+    # failed tries never end in "you've asked for several emails".
+    test "tries whose email couldn't be sent don't count towards the limit", %{conn: conn} do
+      user = user_fixture()
+      conn = log_in_user(conn, user)
+      make_mail_fail()
+      {:ok, lv, _html} = live(conn, ~p"/users/settings")
+
+      {:email_change, :user, how_many, _window} =
+        Enum.find(ArtsyNeighbor.RateLimit.limits(), fn {action, _per, _n, _w} ->
+          action == :email_change
+        end)
+
+      capture_log(fn ->
+        for _try <- 1..(how_many + 2) do
+          html =
+            lv
+            |> form("#email_form", %{"user" => %{"email" => unique_user_email()}})
+            |> render_submit()
+
+          assert html =~ "We couldn&#39;t send the email to confirm the new address"
+          refute html =~ "several confirmation emails"
+        end
+      end)
+    end
   end
 
   describe "completing a pickup" do
