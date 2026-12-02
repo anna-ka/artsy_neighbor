@@ -189,6 +189,8 @@ defmodule ArtsyNeighborWeb.Router do
       live "/orders", OrderLive.Index
 
       live "/vendor/profile/new", VendorLive.Profile.Form, :new
+      # Outside the vendor session: its guards send a removed artist here.
+      live "/vendor/removed", VendorLive.Removed
 
       live "/flag/:subject_type/:subject_id", FlagLive.New
     end

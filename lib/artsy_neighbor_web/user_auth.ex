@@ -253,19 +253,15 @@ defmodule ArtsyNeighborWeb.UserAuth do
     end
   end
 
+  # A vendor whose profile has been removed from the site goes to
+  # /vendor/removed instead (see removed_artist?/1).
   def on_mount(:require_vendor, _params, _session, socket) do
-    if socket.assigns.current_scope && socket.assigns.current_scope.artist do
-      {:cont, socket}
-    else
-      socket =
-        socket
-        |> Phoenix.LiveView.put_flash(
-          :error,
-          "You must be logged in as an artist (vendor) to access this page."
-        )
-        |> Phoenix.LiveView.redirect(to: ~p"/vendor/profile/new")
+    scope = socket.assigns.current_scope
 
-      {:halt, socket}
+    if removed_artist?(scope) do
+      {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/vendor/removed")}
+    else
+      require_vendor_scope(socket, scope)
     end
   end
 
@@ -286,8 +282,10 @@ defmodule ArtsyNeighborWeb.UserAuth do
         user_id = current_scope.user.id
         buyer = ArtsyNeighbor.Reviews.pending_reviews_of_vendor_count(user_id)
 
+        # A removed artist can't write reviews of buyers any more
+        # (Reviews.create_buyer_review/1), so nothing is waiting for them.
         vendor =
-          if current_scope.artist,
+          if current_scope.artist && not removed_artist?(current_scope),
             do: ArtsyNeighbor.Reviews.pending_reviews_of_buyer_count(user_id),
             else: 0
 
@@ -383,6 +381,32 @@ defmodule ArtsyNeighborWeb.UserAuth do
     end
   end
 
+  # The rest of on_mount(:require_vendor): the user must have an artist
+  # profile; without one they are sent to make it.
+  defp require_vendor_scope(socket, scope) do
+    if scope && scope.artist do
+      {:cont, socket}
+    else
+      socket =
+        socket
+        |> Phoenix.LiveView.put_flash(
+          :error,
+          "You must be logged in as an artist (vendor) to access this page."
+        )
+        |> Phoenix.LiveView.redirect(to: ~p"/vendor/profile/new")
+
+      {:halt, socket}
+    end
+  end
+
+  # True if the scope's user has an artist profile that has been removed
+  # from the site (Artists.soft_delete_artist/1). Such a user can't use
+  # the /vendor pages, only see /vendor/removed; the rest of the site
+  # works for them as for any user. (A profile the artist hid
+  # themselves, :inactive, still has its /vendor pages.)
+  defp removed_artist?(%Scope{artist: %{status: :removed}}), do: true
+  defp removed_artist?(_scope), do: false
+
   defp mount_current_scope(socket, session) do
     Phoenix.Component.assign_new(socket, :current_scope, fn ->
       {user, _} =
@@ -434,18 +458,30 @@ defmodule ArtsyNeighborWeb.UserAuth do
   end
 
   @doc """
-  Plug for routes that require an administrator to be authenticated.
+  Plug for routes that require a logged-in artist (vendor). A user with
+  no artist profile is sent to make one; one whose profile has been
+  removed from the site is sent to /vendor/removed.
   """
   def require_vendor_user(conn, _opts) do
-    if conn.assigns.current_scope &&
-         conn.assigns.current_scope.user &&
-         conn.assigns.current_scope.artist do
-      conn
-    else
-      conn
-      |> put_flash(:error, "You must be logged in as an artist (vendor) in to access this page.")
-      |> redirect(to: ~p"/vendor/profile/new")
-      |> halt()
+    scope = conn.assigns.current_scope
+
+    cond do
+      removed_artist?(scope) ->
+        conn
+        |> redirect(to: ~p"/vendor/removed")
+        |> halt()
+
+      scope && scope.user && scope.artist ->
+        conn
+
+      true ->
+        conn
+        |> put_flash(
+          :error,
+          "You must be logged in as an artist (vendor) in to access this page."
+        )
+        |> redirect(to: ~p"/vendor/profile/new")
+        |> halt()
     end
   end
 

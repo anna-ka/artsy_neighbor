@@ -98,6 +98,17 @@ defmodule ArtsyNeighborWeb.FlagLive.New do
          |> put_flash(:info, "Thanks — a moderator will review this report.")
          |> push_navigate(to: socket.assigns.return_to || ~p"/")}
 
+      # A report of a buyer, from an artist whose profile was removed
+      # since this page opened (Reviews.create_flag/1).
+      {:error, :artist_removed} ->
+        {:noreply,
+         assign(
+           socket,
+           :error,
+           "Your artist profile has been removed from the site, so you can't send " <>
+             "this report. If you think this is a mistake, please contact us."
+         )}
+
       {:error, changeset} ->
         if duplicate_flag_error?(changeset) do
           # Defensive path — the mount-time pending_flag check above should

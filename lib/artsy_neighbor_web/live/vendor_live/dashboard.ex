@@ -649,11 +649,25 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
         message
       end
 
-    if photo_message in status_errors do
-      photo_message <> " You can add one under Edit profile."
-    else
-      "Something went wrong. Please try again."
+    cond do
+      # Removed by an admin since this page opened (activate_artist/1
+      # reads the profile again, under a lock). First: a removed profile
+      # may also lack a photo, but adding one wouldn't help.
+      changeset.data.status == :removed ->
+        ArtsyNeighbor.Artists.removed_message()
+
+      photo_message in status_errors ->
+        photo_message <> " You can add one under Edit profile."
+
+      true ->
+        "Something went wrong. Please try again."
     end
+  end
+
+  # The profile wasn't public any more when "hide" was pressed (e.g.
+  # hidden in another tab, or removed by an admin since this page opened).
+  defp activation_error_message(:not_active) do
+    "Your profile is not public at the moment, so there was nothing to hide."
   end
 
   defp activation_error_message(_other), do: "Something went wrong. Please try again."

@@ -54,7 +54,14 @@ This shapes a few things worth keeping in mind while working on it:
 
 - Public (no auth) — browse artists/products, `/artist/:id`, `/artist/:id/store`
 - `:vendor` — an authenticated user with an artist profile → `/vendor/*`
-  (dashboard, product management, profile, sales/orders)
+  (dashboard, product management, profile, sales/orders). A vendor whose
+  profile is `:removed` is sent to `/vendor/removed` instead (the guards
+  in `user_auth.ex`); the rest of the site works for them as for any user.
+  A removed artist can change nothing: messages (sending, deleting),
+  profile, photos, orders as vendor, reviews of buyers, reports of
+  buyers all refuse with `{:error, :artist_removed}`, checked on the
+  database row in the context (a page opened before the removal still
+  has the old status). Buyers see a warning in conversations with them.
 - Buyer — any authenticated user, not a distinct role → `/orders/*`
 - `:admin` → `/admin/*` (artist/product/category management, moderation)
 
@@ -141,10 +148,12 @@ doesn't cost real efficiency.
   existing order goes through `with_locked_order/4` (see "One change
   at a time" there): it locks the order, reads it again, and decides
   from that, never from the struct the page passed in; the
-  conversation is told after the commit. The one exception is
+  conversation is told after the commit. One addition is
   `complete_pickup/3`: it also takes the order as the buyer saw it, and
   refuses (`:order_changed`) if the order's works, quantities, prices or
-  total now differ.
+  total now differ. The one function that changes orders without a
+  scope is `cancel_open_orders_of_removed_artist/1`, a step inside
+  `Artists.soft_delete_artist/1`'s transaction (never called by a page).
 - `Products` works the same way for every change to a work, its photos
   or a collection: the scope comes first, and the role is the owner
   (the scope's artist profile) or an admin. An owner whose profile is
@@ -261,6 +270,25 @@ NOTES.md:
   `deactivate_artist/1`, `soft_delete_artist/1`, or the dispatcher
   `change_status/2` (used by the admin form). Removing the last photo of an
   `:active` artist is refused.
+- `soft_delete_artist/1` also cancels the artist's open orders
+  (`:requested`/`:confirmed`), each with a message from the platform in
+  the order's conversation, sent after the commit
+  (`Orders.cancel_open_orders_of_removed_artist/1`). It locks the artist's
+  row first; `Orders.create_order/4` takes a share lock on it, so no order
+  slips in meanwhile. `restore_artist/1` doesn't bring the orders back.
+- **Lock order: the artist's row first**, then what is changed (works,
+  collections, photos, orders), so a removal and a change take turns
+  instead of deadlocking. Removing/hiding locks the artist for update;
+  `Products`, `Conversations`, `Reviews` and `create_order/4` lock it
+  for share (`Artists.removed_with_share_lock?/1` for "is it removed?").
+  Only a change to an existing order locks the order first and reads the
+  artist without a lock. See "Removed profiles" in `artists.ex`.
+- The vendor-facing writes in `Artists` (`update_artist`,
+  `save_onboarding_progress`, photo swap/delete, pick-up defaults) refuse
+  a `:removed` profile, for admins too ("Removed profiles" in
+  `artists.ex`). The admin form edits through
+  `update_artist_any_status/1` (via `AdminArtists.update_artist/2`) so it
+  can still fix and restore a removed profile.
 - `filter_artists/1` and `list_artists/0` always scope to `status: :active`;
   `list_artists_all_status/0` is the admin-only escape hatch — all statuses,
   sorted active → inactive → removed, then nickname

@@ -33,7 +33,15 @@ defmodule ArtsyNeighbor.Orders do
   #
   # Each function lists the roles it allows and returns
   # {:error, :unauthorized} for anyone else. Callers never pass a role in,
-  # so no page can act as someone it isn't, or forget to check.
+  # so no page can act as someone it isn't, or forget to check. A vendor
+  # whose profile has been removed gets {:error, :artist_removed}
+  # (refuse_removed_vendor/4).
+  #
+  # The one function that changes orders without a scope is
+  # cancel_open_orders_of_removed_artist/1: it is a step of
+  # Artists.soft_delete_artist/1 (which takes no scope either; only the
+  # admin pages and the server console call it), run inside its
+  # transaction.
   # ---------------------------------------------------------------------------
 
   # The caller's role on this order, or nil if they have none. Buyer is
@@ -140,8 +148,30 @@ defmodule ArtsyNeighbor.Orders do
 
       true ->
         buyer = scope.user
-        artist = Repo.get!(Artist, conversation.artist_id)
-        do_create_order(conversation, buyer, artist, items, delivery_method)
+        do_create_order(conversation, buyer, items, delivery_method)
+    end
+  end
+
+  # The order's artist, if their profile is :active, read with a share
+  # lock that is held until the order is saved; {:error, :not_available}
+  # otherwise (the same answer as for a work that isn't for sale).
+  #
+  # Removing a profile (Artists.soft_delete_artist/1) locks the same row
+  # for update and then cancels the artist's open orders, so the two wait
+  # for each other: either the order is saved first and the removal then
+  # cancels it, or the removal comes first and the order is refused.
+  # Without the lock, an order placed at the very moment of the removal
+  # could be saved after the cancelling and stay open.
+  defp lock_artist_taking_orders(artist_id) do
+    artist =
+      Artist
+      |> where([a], a.id == ^artist_id)
+      |> lock("FOR SHARE")
+      |> Repo.one()
+
+    case artist do
+      %Artist{status: :active} -> {:ok, artist}
+      _hidden_removed_or_deleted -> {:error, :not_available}
     end
   end
 
@@ -167,13 +197,16 @@ defmodule ArtsyNeighbor.Orders do
   # checks above can short-circuit before any of this runs. Builds
   # the Order, its OrderItem rows, and the "requested" ConversationEvent in
   # one Multi so a failure partway through (e.g. a duplicate item) leaves no
-  # partial order behind.
-  defp do_create_order(conversation, buyer, artist, items, delivery_method) do
+  # partial order behind. Its first step locks the artist's row (see
+  # lock_artist_taking_orders/1 above).
+  defp do_create_order(conversation, buyer, items, delivery_method) do
     {subtotal, platform_fee, total} = calculate_totals(items)
 
     Multi.new()
-    |> Multi.insert(
-      :order,
+    |> Multi.run(:artist, fn _repo, _changes ->
+      lock_artist_taking_orders(conversation.artist_id)
+    end)
+    |> Multi.insert(:order, fn %{artist: artist} ->
       Order.changeset(%Order{}, %{
         conversation_id: conversation.id,
         buyer_id: buyer.id,
@@ -185,7 +218,7 @@ defmodule ArtsyNeighbor.Orders do
         total: total,
         artist_name: artist.nickname
       })
-    )
+    end)
     |> Multi.run(:order_items, fn _repo, %{order: order} ->
       results =
         Enum.map(items, fn %{product: product, quantity: quantity} ->
@@ -312,7 +345,8 @@ defmodule ArtsyNeighbor.Orders do
           {:error, :not_found}
 
         locked ->
-          with {:ok, role} <- authorize(scope, locked, allowed_roles) do
+          with {:ok, role} <- authorize(scope, locked, allowed_roles),
+               {:ok, role} <- refuse_removed_vendor(scope, role, locked.artist_id, allowed_roles) do
             change.(Repo.preload(locked, :items), role)
           end
       end
@@ -331,6 +365,29 @@ defmodule ArtsyNeighbor.Orders do
           reraise error, __STACKTRACE__
       end
   end
+
+  # A vendor whose artist profile has been removed from the site
+  # (Artists.soft_delete_artist/1) can no longer change any order:
+  # {:error, :artist_removed}. Their open orders were cancelled with the
+  # removal, so this is a second line of defence. An admin who is also
+  # that artist still acts as an admin where the change allows admins
+  # (as in Products). Returns {:ok, role}, the role to act in.
+  #
+  # The status is read as it is now, without a lock: a removal takes the
+  # artist's row before the orders' rows, and taking them here in the
+  # other order could make the two wait for each other.
+  defp refuse_removed_vendor(scope, :vendor, artist_id, allowed_roles) do
+    removed? =
+      Repo.exists?(from(a in Artist, where: a.id == ^artist_id and a.status == :removed))
+
+    cond do
+      not removed? -> {:ok, :vendor}
+      Scope.admin?(scope) and :admin in allowed_roles -> {:ok, :admin}
+      true -> {:error, :artist_removed}
+    end
+  end
+
+  defp refuse_removed_vendor(_scope, role, _artist_id, _allowed_roles), do: {:ok, role}
 
   # Locks the order's row until the surrounding transaction ends and
   # returns the order as it is now, or nil if it no longer exists.
@@ -800,7 +857,11 @@ defmodule ArtsyNeighbor.Orders do
   # `order` is the locked order, with its items as they are now
   # (with_locked_order/4). Also used by do_remove_order_item/3 when the
   # last item goes.
-  defp do_cancel_order(%Order{status: status} = order, role)
+  defp do_cancel_order(order, role), do: do_cancel_order(order, role, nil)
+
+  # The same, with the reason added at the end of the conversation's
+  # message ("..., because ..."), or no reason when `because` is nil.
+  defp do_cancel_order(%Order{status: status} = order, role, because)
        when status in [:requested, :confirmed] do
     item_summary =
       case order.items do
@@ -809,20 +870,86 @@ defmodule ArtsyNeighbor.Orders do
         items -> "#{length(items)} items"
       end
 
+    body = "#{actor_label(role)} cancelled the order for #{item_summary} — CA$#{order.total}"
+
+    body =
+      case because do
+        nil -> body
+        reason -> "#{body}, #{reason}."
+      end
+
     with {:ok, cancelled} <- Repo.update(Order.changeset(order, %{status: :cancelled})),
          {:ok, event} <-
            insert_order_event(cancelled, %{
              actor_type: event_actor_type(role),
              from_status: to_string(order.status),
              to_status: "cancelled",
-             body:
-               "#{actor_label(role)} cancelled the order for #{item_summary} — CA$#{order.total}"
+             body: body
            }) do
       {:ok, %{order: cancelled, event: event}}
     end
   end
 
-  defp do_cancel_order(%Order{}, _role), do: {:error, :wrong_state}
+  defp do_cancel_order(%Order{}, _role, _because), do: {:error, :wrong_state}
+
+  @doc """
+  Cancels every open order (:requested or :confirmed) of an artist whose
+  profile is being removed, each with a message in the order's
+  conversation from the platform, e.g. "<platform> cancelled the order
+  for Heron at dusk — CA$180, because the artist's profile was removed
+  from the site." Used by Artists.soft_delete_artist/1; a later restore
+  of the profile doesn't bring the orders back.
+
+  Takes no scope, unlike every other function here that changes orders
+  (see "Who is acting"): only Artists.soft_delete_artist/1 calls it,
+  never a page. Runs inside the caller's transaction, after the caller
+  has locked the artist's row (so no new order can be placed meanwhile: see
+  lock_artist_taking_orders/1). It locks the orders too, as
+  with_locked_order/4 does, so a buyer or vendor pressing a button on one
+  of them at that moment waits, and then finds the order cancelled.
+
+  It tells no one: it returns {:ok, events}, the conversation events it
+  saved, and the caller passes them to announce_order_events/1 once its
+  transaction has committed. Returns {:error, reason} if a save fails;
+  the caller then undoes the whole transaction.
+  """
+  def cancel_open_orders_of_removed_artist(artist_id) do
+    open_orders =
+      Order
+      |> where([o], o.artist_id == ^artist_id and o.status in [:requested, :confirmed])
+      |> order_by([o], asc: o.id)
+      |> lock("FOR UPDATE")
+      |> Repo.all()
+      |> Repo.preload(:items)
+
+    cancel_each_for_removed_artist(open_orders, [])
+  end
+
+  # Cancels the orders one by one, collecting each one's event; stops at
+  # the first error. The platform cancels them, as an admin would
+  # (role :admin: the message starts with the platform's name, and buyer
+  # and vendor both get the unread dot).
+  defp cancel_each_for_removed_artist([], events) do
+    {:ok, Enum.reverse(events)}
+  end
+
+  defp cancel_each_for_removed_artist([order | rest], events) do
+    because = "because the artist's profile was removed from the site"
+
+    case do_cancel_order(order, :admin, because) do
+      {:ok, %{event: event}} -> cancel_each_for_removed_artist(rest, [event | events])
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Tells the conversation pages and inboxes about order events saved in a
+  transaction that has now committed (see
+  cancel_open_orders_of_removed_artist/1).
+  """
+  def announce_order_events(events) do
+    Enum.each(events, fn event -> announce_order_event(event) end)
+  end
 
   @doc """
   Schedules a pick-up for a confirmed order. Saves the pickup details on the order

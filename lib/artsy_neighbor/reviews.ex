@@ -2,6 +2,7 @@ defmodule ArtsyNeighbor.Reviews do
   import Ecto.Query, warn: false
   alias ArtsyNeighbor.Repo
 
+  alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.HardDelete
   alias ArtsyNeighbor.Reviews.VendorReview
   alias ArtsyNeighbor.Reviews.BuyerReview
@@ -30,10 +31,43 @@ defmodule ArtsyNeighbor.Reviews do
   @doc """
   Creates a buyer review — or revives a previously soft-deleted one for this
   order. See create_vendor_review/1 for why revive-in-place is necessary.
+
+  Refused with {:error, :artist_removed} when the order's artist profile
+  has been removed from the site: a removed artist can no longer write,
+  change or delete a review of a buyer (audit S-8).
   """
   def create_buyer_review(attrs) do
-    lookup = [order_id: Map.get(attrs, :order_id)]
-    create_or_revive_review(BuyerReview, lookup, attrs)
+    unless_order_artist_removed(Map.get(attrs, :order_id), fn ->
+      lookup = [order_id: Map.get(attrs, :order_id)]
+      create_or_revive_review(BuyerReview, lookup, attrs)
+    end)
+  end
+
+  # Runs `change` (which returns {:ok, _} or {:error, _}) in a
+  # transaction, unless the artist of the order with this id has had
+  # their profile removed (Artists.soft_delete_artist/1):
+  # {:error, :artist_removed}. The status is read from the database
+  # with a shared lock held until `change` is saved
+  # (Artists.removed_with_share_lock?/1), so a removal can't happen in
+  # between. No order id: `change` runs (and fails on its own).
+  defp unless_order_artist_removed(order_id, change) do
+    Repo.transact(fn ->
+      if Artists.removed_with_share_lock?(order_artist_id(order_id)) do
+        {:error, :artist_removed}
+      else
+        change.()
+      end
+    end)
+  end
+
+  # The artist id of the order with this id, or nil.
+  defp order_artist_id(nil), do: nil
+
+  defp order_artist_id(order_id) do
+    ArtsyNeighbor.Orders.Order
+    |> where([o], o.id == ^order_id)
+    |> select([o], o.artist_id)
+    |> Repo.one()
   end
 
   @doc """
@@ -127,7 +161,8 @@ defmodule ArtsyNeighbor.Reviews do
     * an artist — public (`:active`), or the person has an order or a
       conversation with them
     * a buyer — the person is a vendor the buyer has dealt with
-      (`may_report_buyer?/2`)
+      (`may_report_buyer?/2`), and their profile hasn't been removed
+      from the site (read from the database, not the scope)
     * a work — public, or the person has bought it
     * a review of an artist or of a work — shown publicly, or the
       person is the artist it's about
@@ -143,7 +178,14 @@ defmodule ArtsyNeighbor.Reviews do
   def may_report?(%{artist: nil}, %{type: "buyer"}), do: false
 
   def may_report?(%{artist: artist}, %{type: "buyer", record: buyer}) do
-    may_report_buyer?(artist.id, buyer.id)
+    artist_removed? =
+      Repo.exists?(
+        from(a in ArtsyNeighbor.Artists.Artist,
+          where: a.id == ^artist.id and a.status == :removed
+        )
+      )
+
+    not artist_removed? and may_report_buyer?(artist.id, buyer.id)
   end
 
   def may_report?(%{user: user}, %{type: "product", record: product}) do
@@ -226,10 +268,40 @@ defmodule ArtsyNeighbor.Reviews do
     |> Repo.exists?()
   end
 
+  #
+  # A report of a buyer comes from a vendor. If the reporter's artist
+  # profile has been removed (also after the report page opened, which
+  # checked may_report?/2), it is refused with {:error, :artist_removed},
+  # checked under a shared lock as in create_buyer_review/1.
   def create_flag(attrs) do
-    %Flag{}
-    |> Flag.changeset(attrs)
-    |> Repo.insert()
+    insert = fn ->
+      %Flag{}
+      |> Flag.changeset(attrs)
+      |> Repo.insert()
+    end
+
+    if Map.get(attrs, :subject_type) == "buyer" do
+      Repo.transact(fn ->
+        if Artists.removed_with_share_lock?(reporter_artist_id(Map.get(attrs, :reporter_id))) do
+          {:error, :artist_removed}
+        else
+          insert.()
+        end
+      end)
+    else
+      insert.()
+    end
+  end
+
+  # The id of the reporter's artist profile, or nil (no profile, or no
+  # reporter given: the insert then fails on its own).
+  defp reporter_artist_id(nil), do: nil
+
+  defp reporter_artist_id(user_id) do
+    ArtsyNeighbor.Artists.Artist
+    |> where([a], a.user_id == ^user_id)
+    |> select([a], a.id)
+    |> Repo.one()
   end
 
   # ---------------------------------------------------------------------------
@@ -698,12 +770,15 @@ defmodule ArtsyNeighbor.Reviews do
     end
   end
 
+  # Refused for a removed artist, like create_buyer_review/1.
   def update_buyer_review(%BuyerReview{} = review, attrs) do
-    if within_edit_window?(review) do
-      review |> BuyerReview.changeset(attrs) |> Repo.update()
-    else
-      {:error, :edit_window_expired}
-    end
+    unless_order_artist_removed(review.order_id, fn ->
+      if within_edit_window?(review) do
+        review |> BuyerReview.changeset(attrs) |> Repo.update()
+      else
+        {:error, :edit_window_expired}
+      end
+    end)
   end
 
   def update_product_review(%ProductReview{} = review, attrs) do
@@ -728,11 +803,19 @@ defmodule ArtsyNeighbor.Reviews do
     end
   end
 
+  # A removed artist can't delete their review of a buyer (as for
+  # create_buyer_review/1); an admin (opts[:admin]) still can.
   def soft_delete_buyer_review(%BuyerReview{} = review, opts \\ []) do
-    if opts[:admin] || within_edit_window?(review) do
+    if opts[:admin] do
       review |> BuyerReview.status_changeset(%{status: :removed}) |> Repo.update()
     else
-      {:error, :edit_window_expired}
+      unless_order_artist_removed(review.order_id, fn ->
+        if within_edit_window?(review) do
+          review |> BuyerReview.status_changeset(%{status: :removed}) |> Repo.update()
+        else
+          {:error, :edit_window_expired}
+        end
+      end)
     end
   end
 

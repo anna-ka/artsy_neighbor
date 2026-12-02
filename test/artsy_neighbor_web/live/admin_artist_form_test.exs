@@ -52,6 +52,30 @@ defmodule ArtsyNeighborWeb.AdminArtistFormTest do
     assert Artists.get_artist!(artist.id).status == :active
   end
 
+  # A removed profile's photos can't change, so the form restores the
+  # profile before saving the photos (audit S-8 review).
+  test "a removed profile can be restored, given a photo and activated in one save",
+       %{conn: conn} do
+    artist = artist_fixture(%{status: :removed})
+    {:ok, view, _html} = live(conn, ~p"/admin/artists/#{artist}/edit")
+
+    photo =
+      file_input(view, "#artist_form", :profile_images, [
+        %{name: "cat.jpg", content: File.read!(@photo), type: "image/jpeg"}
+      ])
+
+    render_upload(photo, "cat.jpg")
+
+    view
+    |> form("#artist_form", artist: %{status: "active"})
+    |> render_submit()
+
+    assert_redirect(view, "/admin/artists", 10_000)
+    restored = Artists.get_artist!(artist.id)
+    assert restored.status == :active
+    assert length(restored.artist_images) == 1
+  end
+
   test "activating without a photo saves the profile but not the status, and says why",
        %{conn: conn} do
     artist = artist_fixture(%{status: :inactive})

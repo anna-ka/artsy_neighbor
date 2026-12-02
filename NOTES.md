@@ -856,6 +856,110 @@ which is mechanical and done once, up front.
         Non-`:active` users can't log in and their sessions end; an
         `Accounts` function to suspend/remove a user (console for
         now, admin button in step 4).
+        *Plan agreed 2026-12-02 (her answers), two commits:*
+        **Commit A (artists).** The `/vendor` guards (plug
+        `require_vendor_user` and `on_mount(:require_vendor)` in
+        `user_auth.ex`) send a `:removed` artist to a new plain page
+        `/vendor/removed` ("Your artist profile has been removed from
+        the site. If you think this is a mistake, please contact us."
+        — no contact address yet, step 5). The rest of the site works
+        for them as an ordinary user (browse, buy, own orders as
+        buyer). Their vendor conversations in `/messages` become
+        **read-only** (can read, sending refused with the "removed"
+        message) — for `:removed` only; an `:inactive` artist (hid
+        their own profile) still messages buyers.
+        `Artists.soft_delete_artist/1` also cancels every
+        `:requested`/`:confirmed` order of the artist, in the same
+        transaction, each with a system event in the order's
+        conversation announced after the commit, e.g.
+        "<platform> cancelled the order for Heron at dusk — CA$180,
+        because the artist's profile was removed from the site." A
+        restore doesn't bring the orders back.
+        **Commit B (users).** `Accounts.get_user_by_session_token/1`
+        only accepts `:active` users (so a suspended/removed user is
+        logged out at the next page load); password and magic-link
+        login refuse them, and no login email is sent to them. With
+        the correct password, a suspended/removed user is told "Your
+        account has been suspended. Please contact us if you think
+        this is a mistake." (only after the right password, so it
+        reveals nothing); a wrong password stays "Invalid email or
+        password"; the magic-link page says the usual "If your email
+        is in our system…" and sends nothing. New
+        `Accounts.suspend_user/1`, `soft_delete_user/1` (status
+        `:removed`), `restore_user/1`: each deletes the user's session
+        tokens and returns them so open pages are disconnected
+        (`UserAuth.disconnect_sessions/1`, as the password change
+        does). A user who is also an artist: **removing** the user also
+        removes the profile (`soft_delete_artist/1`, so open orders are
+        cancelled); **suspending** hides it (`:inactive`, works
+        `:unavailable`) and also cancels open orders; restoring the
+        user brings neither back (the artist re-activates themselves).
+        Console-only for now, through `ArtsyNeighbor.Release` functions
+        taking an email and saying what they did, written up in
+        `docs/deploy.md` §6; admin button in step 4. Update the User
+        note in `CLAUDE.md` (no longer schema-only).
+        *Commit A done 2026-12-02:* `UserAuth` guards send a `:removed`
+        artist to `VendorLive.Removed` (`/vendor/removed`, in the
+        logged-in session; anyone else opening it goes on to `/vendor`).
+        `Artists.soft_delete_artist/1` archives the works, then locks
+        and re-reads the artist, and cancels the open orders through
+        `Orders.cancel_open_orders_of_removed_artist/1` (orders locked,
+        events announced after the commit via
+        `Orders.announce_order_events/1`). Added: `create_order/4` takes
+        a share lock on the artist's row and requires `:active`, so an
+        order placed at the moment of removal can't stay open.
+        *Her decisions on the review of commit A (2026-12-02):* a removed
+        artist can change **nothing**, also from a page opened before
+        the removal (checked on the database row, never the page's
+        copy): no messages sent or deleted
+        (`Conversations.create_message_event/4`, `soft_delete_event/2`),
+        no profile fields, onboarding, photos or pick-up defaults
+        (`Artists`, "Removed profiles": `update_artist`,
+        `save_onboarding_progress`, `swap_image_positions`,
+        `delete_artist_image`, `update_pickup_defaults`), no order
+        actions as vendor (`Orders.refuse_removed_vendor/2`), no review
+        of a buyer written, changed or deleted, no report of a buyer
+        (`Reviews`). All give `{:error, :artist_removed}`. An open page
+        stays open (her choice), it just can't change anything; its
+        delete buttons on messages stay drawn until reload (they're in a
+        stream) but are refused. Admins: the admin form still edits and
+        restores a removed profile (`Artists.update_artist_any_status/1`
+        via `AdminArtists.update_artist/2`), but its photo changes are
+        refused until the profile is restored (as for adding photos).
+        Also fixed: a dashboard opened before the removal could turn
+        the removed profile into `:inactive` (`deactivate_artist/1` now
+        decides from the locked row; was the "deactivate TOCTOU"
+        finding). The **buyer** may still write to a removed artist, but
+        the conversation shows a warning banner ("This artist's profile
+        has been removed from <platform>, and they can't reply here any
+        more. Please be careful: don't send them money or personal
+        details, and don't arrange to meet them. If anything about this
+        worries you, please contact us.") and their list of
+        conversations says "Profile removed — please be careful".
+        *From her /code-review (10 findings, all fixed in the same
+        commit):* one lock order everywhere, **the artist first**
+        (`Products` took the work first, which could deadlock with a
+        removal either way round); "is it removed?" read under a shared
+        lock in `Conversations`/`Reviews`
+        (`Artists.removed_with_share_lock?/1`), so a write can't slip in
+        just after a removal; a report of a buyer is refused at submit
+        too (`Reviews.create_flag/1`); the admin form restores a removed
+        profile before saving photos (restore + photo + activate in one
+        save); open conversation pages hear about the removal at once
+        (`Conversations.announce_artist_removed/1`: buyer's warning,
+        vendor's notice); no review dot for a removed artist; an admin
+        who is also the removed artist still acts as an admin on orders;
+        the dashboard says "removed" before "add a photo"; the admin
+        index no longer crashes if a removal fails;
+        `cancel_open_orders_of_removed_artist/1` written down in
+        CLAUDE.md as the one scope-less order change.
+        Tests: `orders_test.exs` ("removing the artist", "a removed
+        artist and orders"), `artists_test.exs` ("a removed profile
+        can't be changed"), `conversations_test.exs`, `reviews_test.exs`,
+        `admin_artist_form_test.exs`, `removed_artist_test.exs`. The
+        lock order itself has no test (the test database runs each test
+        in one connection, so two transactions can't wait for each
+        other there).
      4. S-6: rate limits with the **Hammer** library (ETS, fine for
         one Fly machine; client IP from `fly-client-ip`): log-in
         attempts and login emails per address and per IP,

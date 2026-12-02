@@ -58,7 +58,9 @@ defmodule ArtsyNeighbor.OrdersTest do
   alias ArtsyNeighbor.Accounts.Admin
   alias ArtsyNeighbor.Accounts.Scope
   alias ArtsyNeighbor.Accounts.User
+  alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Artists.Artist
+  alias ArtsyNeighbor.Conversations.ConversationEvent
 
   import ArtsyNeighbor.AccountsFixtures
   import ArtsyNeighbor.ArtistsFixtures
@@ -1640,6 +1642,158 @@ defmodule ArtsyNeighbor.OrdersTest do
 
       assert Orders.complete_pickup(scope_for(confirmed, :buyer), seen, "not-the-right-token") ==
                {:error, :invalid_token}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Removing the artist (audit S-8, 2026-12-02)
+  #
+  # Artists.soft_delete_artist/1 cancels the artist's open orders
+  # (Orders.cancel_open_orders_of_removed_artist/1), each with a message
+  # from the platform in the order's conversation.
+  # ---------------------------------------------------------------------------
+  describe "removing the artist" do
+    # The cancellation events of an order, oldest first.
+    defp cancel_events(order) do
+      Repo.all(
+        from(e in ConversationEvent,
+          where: e.order_id == ^order.id and e.to_status == "cancelled",
+          order_by: [asc: e.id]
+        )
+      )
+    end
+
+    test "cancels their requested and confirmed orders, each with a message from the platform" do
+      artist = artist_fixture()
+      %{order: requested} = new_order(artist: artist, price: "50.00")
+      %{order: confirmed} = new_order(artist: artist, quantity: 2)
+      confirm!(confirmed)
+
+      assert {:ok, removed} = Artists.soft_delete_artist(artist)
+      assert removed.status == :removed
+
+      assert Orders.get_order!(requested.id).status == :cancelled
+      assert Orders.get_order!(confirmed.id).status == :cancelled
+
+      platform = ArtsyNeighbor.platform_name()
+      [requested_item] = Orders.get_order!(requested.id).items
+      [event] = cancel_events(requested)
+
+      assert event.body ==
+               "#{platform} cancelled the order for #{requested_item.product_title}" <>
+                 " — CA$#{requested.total}, because the artist's profile was removed from the site."
+
+      assert event.actor_type == :system
+      assert event.from_status == "requested"
+
+      [confirmed_item] = Orders.get_order!(confirmed.id).items
+      [event] = cancel_events(confirmed)
+      assert event.body =~ "cancelled the order for #{confirmed_item.product_title} ×2"
+      assert event.from_status == "confirmed"
+    end
+
+    test "leaves completed and already-cancelled orders alone, and other artists' orders" do
+      artist = artist_fixture()
+
+      %{order: completed} = new_order(artist: artist)
+      confirm!(completed)
+      done = Orders.get_order!(completed.id)
+      {:ok, _} = Orders.complete_pickup(scope_for(done, :buyer), done, done.complete_token)
+
+      %{order: cancelled} = new_order(artist: artist)
+      {:ok, _} = Orders.cancel_order(scope_for(cancelled, :buyer), cancelled)
+
+      %{order: elsewhere} = new_order()
+
+      {:ok, _} = Artists.soft_delete_artist(artist)
+
+      assert Orders.get_order!(completed.id).status == :completed
+      assert cancel_events(completed) == []
+
+      # Only the buyer's own cancellation, no second one.
+      assert [%{actor_type: :buyer}] = cancel_events(cancelled)
+
+      assert Orders.get_order!(elsewhere.id).status == :requested
+    end
+
+    test "tells the conversation page and both inboxes" do
+      %{order: order, artist: artist, buyer: buyer, conversation: conversation} = new_order()
+      Conversations.subscribe_to_conversation(conversation.id)
+      Conversations.subscribe_to_user_conversations(buyer.id)
+      Conversations.subscribe_to_user_conversations(artist.user_id)
+
+      {:ok, _} = Artists.soft_delete_artist(artist)
+
+      order_id = order.id
+      assert_receive {:new_message, %ConversationEvent{order_id: ^order_id} = event}
+      assert event.to_status == "cancelled"
+      # One for the buyer's inbox, one for the vendor's.
+      assert_receive {:conversation_updated, ^event}
+      assert_receive {:conversation_updated, ^event}
+    end
+
+    test "restoring the artist doesn't bring the orders back" do
+      %{order: order, artist: artist} = new_order()
+      {:ok, removed} = Artists.soft_delete_artist(artist)
+      {:ok, _restored} = Artists.restore_artist(removed)
+
+      assert Orders.get_order!(order.id).status == :cancelled
+    end
+
+    test "a removed artist's works can't be ordered" do
+      %{artist: artist, product: product} = new_order()
+      {:ok, _} = Artists.soft_delete_artist(artist)
+
+      buyer = user_fixture()
+      {:ok, conversation} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+
+      assert Orders.create_order(Scope.for_user(buyer), conversation, [
+               %{product: product, quantity: 1}
+             ]) == {:error, :not_available}
+    end
+  end
+
+  describe "a removed artist and orders" do
+    test "can't act as the vendor on an order; the buyer still can" do
+      %{order: order, artist: artist} = new_order()
+      vendor_scope = scope_for(order, :vendor)
+
+      # An open order of a removed profile shouldn't exist (the removal
+      # cancels them); made here by changing the status directly, to
+      # test the second line of defence.
+      Repo.update_all(from(a in Artist, where: a.id == ^artist.id), set: [status: "removed"])
+
+      assert Orders.confirm_order(vendor_scope, order) == {:error, :artist_removed}
+      assert Orders.cancel_order(vendor_scope, order) == {:error, :artist_removed}
+      assert Orders.get_order!(order.id).status == :requested
+
+      assert {:ok, cancelled} = Orders.cancel_order(scope_for(order, :buyer), order)
+      assert cancelled.status == :cancelled
+    end
+
+    test "an admin who is also the removed artist still acts as an admin" do
+      %{order: order, artist: artist} = new_order()
+      Repo.insert!(%Admin{user_id: artist.user_id})
+      admin_vendor_scope = scope_for(order, :vendor)
+      assert admin_vendor_scope.admin
+
+      Repo.update_all(from(a in Artist, where: a.id == ^artist.id), set: [status: "removed"])
+
+      # Confirming is for the vendor only, so refused...
+      assert Orders.confirm_order(admin_vendor_scope, order) == {:error, :artist_removed}
+
+      # ...but cancelling is allowed to admins, recorded as the platform's.
+      assert {:ok, cancelled} = Orders.cancel_order(admin_vendor_scope, order)
+      assert cancelled.status == :cancelled
+
+      [event] =
+        Repo.all(
+          from(e in ConversationEvent,
+            where: e.order_id == ^order.id and e.to_status == "cancelled"
+          )
+        )
+
+      assert event.actor_type == :system
     end
   end
 end

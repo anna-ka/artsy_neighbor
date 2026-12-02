@@ -62,12 +62,14 @@ defmodule ArtsyNeighbor.Admin.AdminArtists do
   @doc """
   Updates an artist's profile fields and its owner, for the admin form.
   Never changes the status (see `Artists.update_artist/2`): the form does
-  that afterwards through `Artists.change_status/2`.
+  that afterwards through `Artists.change_status/2`. Unlike the vendor's
+  form, it can also edit a removed profile (and restore it in the same
+  save), through `Artists.update_artist_any_status/1`.
   """
   def update_artist(%Artist{} = artist, attrs \\ %{}) do
     artist
     |> change_artist(attrs)
-    |> Artists.update_artist()
+    |> Artists.update_artist_any_status()
   end
 
   @doc """

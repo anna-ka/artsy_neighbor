@@ -57,6 +57,10 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
         {:noreply,
          put_flash(socket, :error, "The 30-day edit window for this review has closed.")}
 
+      # Removed since this page opened (Reviews.soft_delete_buyer_review/2).
+      {:error, :artist_removed} ->
+        {:noreply, put_flash(socket, :error, ArtsyNeighbor.Artists.removed_message())}
+
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Could not delete the review. Please try again.")}
     end

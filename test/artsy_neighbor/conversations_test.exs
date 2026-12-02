@@ -162,6 +162,43 @@ defmodule ArtsyNeighbor.ConversationsTest do
       # The vendor's own inbox should not be notified — they sent the message.
       refute_receive {:conversation_updated, _}
     end
+
+    # Audit S-8 (2026-12-02): a removed artist can read but not write.
+    test "a vendor whose profile was removed can't send, even with a conversation loaded before",
+         %{artist: artist, conv: conv} do
+      # conv still has the artist as :active (loaded before the removal).
+      {:ok, _} = ArtsyNeighbor.Artists.soft_delete_artist(artist)
+
+      assert Conversations.create_message_event(conv, artist.user_id, :vendor, "Hello") ==
+               {:error, :artist_removed}
+
+      assert Repo.all(from(e in ConversationEvent, where: e.conversation_id == ^conv.id)) == []
+    end
+
+    test "a vendor whose profile was removed can't delete their messages; the buyer still can",
+         %{buyer: buyer, artist: artist, conv: conv} do
+      {:ok, vendor_message} =
+        Conversations.create_message_event(conv, artist.user_id, :vendor, "Hello")
+
+      {:ok, buyer_message} = Conversations.create_message_event(conv, buyer.id, :buyer, "Hi")
+      {:ok, _} = ArtsyNeighbor.Artists.soft_delete_artist(artist)
+
+      assert Conversations.soft_delete_event(vendor_message, artist.user_id) ==
+               {:error, :artist_removed}
+
+      assert Repo.get!(ConversationEvent, vendor_message.id).status == :active
+
+      assert {:ok, deleted} = Conversations.soft_delete_event(buyer_message, buyer.id)
+      assert deleted.status == :deleted
+    end
+
+    test "a vendor who hid their own profile (:inactive) can still send",
+         %{artist: artist, conv: conv} do
+      {:ok, _} = ArtsyNeighbor.Artists.deactivate_artist(artist)
+
+      assert {:ok, %ConversationEvent{}} =
+               Conversations.create_message_event(conv, artist.user_id, :vendor, "Hello")
+    end
   end
 
   # ---------------------------------------------------------------------------

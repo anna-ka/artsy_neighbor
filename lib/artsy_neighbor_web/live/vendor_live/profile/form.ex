@@ -129,8 +129,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
     index = Enum.find_index(images, fn img -> img.id == id end)
 
     if index && index > 0 do
-      Artists.swap_image_positions(Enum.at(images, index), Enum.at(images, index - 1))
-      {:noreply, reload_existing_images(socket)}
+      swap_images(socket, Enum.at(images, index), Enum.at(images, index - 1))
     else
       {:noreply, socket}
     end
@@ -143,8 +142,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
     index = Enum.find_index(images, fn img -> img.id == id end)
 
     if index && index < length(images) - 1 do
-      Artists.swap_image_positions(Enum.at(images, index), Enum.at(images, index + 1))
-      {:noreply, reload_existing_images(socket)}
+      swap_images(socket, Enum.at(images, index), Enum.at(images, index + 1))
     else
       {:noreply, socket}
     end
@@ -167,6 +165,9 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
            socket
            |> reload_existing_images()
            |> put_flash(:info, "That photo had already been removed.")}
+
+        {:error, :artist_removed} ->
+          {:noreply, put_flash(socket, :error, Artists.removed_message())}
 
         {:error, :last_photo_of_active_profile} ->
           {:noreply,
@@ -272,6 +273,23 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
     UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
+  # Swaps the places of two photos, or says why that was refused.
+  defp swap_images(socket, image1, image2) do
+    case Artists.swap_image_positions(image1, image2) do
+      {:ok, _} ->
+        {:noreply, reload_existing_images(socket)}
+
+      {:error, :artist_removed} ->
+        {:noreply, put_flash(socket, :error, Artists.removed_message())}
+
+      {:error, _other} ->
+        {:noreply,
+         socket
+         |> reload_existing_images()
+         |> put_flash(:error, "That photo couldn't be moved. Please try again.")}
+    end
+  end
+
   defp reload_existing_images(socket) do
     artist = Artists.get_artist!(socket.assigns.artist.id)
     assign(socket, :existing_profile_images, Enum.sort_by(artist.artist_images, & &1.position))
@@ -309,6 +327,9 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
           end
         end
 
+      {:error, reason} when is_atom(reason) ->
+        {:noreply, put_flash(socket, :error, profile_refused_message(reason))}
+
       {:error, changeset} ->
         if Keyword.has_key?(changeset.errors, :user_id) do
           # Step 1 of a new profile, but this user has one already: made
@@ -327,6 +348,14 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
           {:noreply, assign(socket, :form, to_form(changeset, action: :validate))}
         end
     end
+  end
+
+  # Why Artists.update_artist/1 refused the save: the profile was
+  # removed from the site, or deleted, since this page opened.
+  defp profile_refused_message(:artist_removed), do: Artists.removed_message()
+
+  defp profile_refused_message(:not_found) do
+    "Your artist profile no longer exists, so this couldn't be saved."
   end
 
   defp fix_medium_for_save(changeset) do
@@ -423,6 +452,9 @@ defmodule ArtsyNeighborWeb.VendorLive.Profile.Form do
          socket
          |> put_flash(:info, "Artist profile is updated successfully.")
          |> push_navigate(to: ~p"/vendor")}
+
+      {:error, reason} when is_atom(reason) ->
+        {:noreply, put_flash(socket, :error, profile_refused_message(reason))}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, :form, to_form(changeset))}

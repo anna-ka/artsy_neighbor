@@ -42,9 +42,14 @@ defmodule ArtsyNeighbor.Products do
   # between the check and the change. A thing that no longer exists
   # gives {:error, :not_found}.
   #
-  # Lock order, to avoid deadlocks: the row being changed first, then
-  # the artist. Artists.soft_delete_artist/1 and deactivate_artist/1
-  # also take the products first, then the artist.
+  # Lock order, to avoid deadlocks: the artist first (for share), then
+  # the row being changed. Artists.soft_delete_artist/1 and
+  # deactivate_artist/1 lock the artist (for update) before changing
+  # its products, so a removal and a change take turns instead of each
+  # waiting for a row the other holds (see "Lock order" in Artists).
+  # The artist is found from the row before the row is locked; if an
+  # admin moves the work to another artist at that very moment, the
+  # check below also locks the new artist, after the row.
   #
   # So pages never check "is this yours?" themselves, and a new page
   # can't forget to. Vendor pages look works and collections up with
@@ -68,6 +73,29 @@ defmodule ArtsyNeighbor.Products do
       acts_as_owner? -> {:error, :artist_removed}
       true -> {:error, :unauthorized}
     end
+  end
+
+  # Locks the artist's row for share until the transaction ends (first,
+  # see "Lock order" above). Nothing for nil (the work or collection is
+  # gone; the caller then finds that out).
+  defp lock_artist_for_share(nil), do: :ok
+
+  defp lock_artist_for_share(artist_id) do
+    Artist
+    |> where([a], a.id == ^artist_id)
+    |> select([a], a.id)
+    |> lock("FOR SHARE")
+    |> Repo.one()
+
+    :ok
+  end
+
+  # The artist id of the collection with this id, or nil if it's gone.
+  defp collection_artist_id(collection_id) do
+    ProductCollection
+    |> where([c], c.id == ^collection_id)
+    |> select([c], c.artist_id)
+    |> Repo.one()
   end
 
   # True if the scope's artist profile is the artist with this id. False
@@ -95,6 +123,8 @@ defmodule ArtsyNeighbor.Products do
   # an error undoes everything.
   defp with_locked_product(scope, product_id, allowed_roles, change) do
     Repo.transact(fn ->
+      lock_artist_for_share(product_artist_id(product_id))
+
       case lock_product(product_id) do
         nil ->
           {:error, :not_found}
@@ -110,6 +140,8 @@ defmodule ArtsyNeighbor.Products do
   # The same for a collection.
   defp with_locked_collection(scope, collection_id, allowed_roles, change) do
     Repo.transact(fn ->
+      lock_artist_for_share(collection_artist_id(collection_id))
+
       case lock_collection(collection_id) do
         nil ->
           {:error, :not_found}
@@ -958,6 +990,7 @@ defmodule ArtsyNeighbor.Products do
   """
   def swap_product_positions(scope, %Product{} = a, %Product{} = b) do
     Repo.transact(fn ->
+      lock_artist_for_share(product_artist_id(a.id))
       works = lock_collection_works(a.id)
       fresh_a = Enum.find(works, fn work -> work.id == a.id end)
       fresh_b = Enum.find(works, fn work -> work.id == b.id end)
@@ -1713,6 +1746,10 @@ defmodule ArtsyNeighbor.Products do
   """
   def swap_collection_positions(scope, %ProductCollection{} = a, %ProductCollection{} = b) do
     Repo.transact(fn ->
+      # The artist first (see "Lock order"). Collections of two artists
+      # are refused below.
+      lock_artist_for_share(collection_artist_id(a.id))
+
       # Both rows in one statement, in id order, so two swaps at the same
       # moment take turns instead of each waiting for a row the other holds.
       locked =

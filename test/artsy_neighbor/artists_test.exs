@@ -5,6 +5,7 @@ defmodule ArtsyNeighbor.ArtistsTest do
   alias ArtsyNeighbor.Admin.AdminArtists
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Artists.Artist
+  alias ArtsyNeighbor.Artists.ArtistImage
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Orders.Order
   alias ArtsyNeighbor.Orders.OrderItem
@@ -396,9 +397,9 @@ defmodule ArtsyNeighbor.ArtistsTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Regression coverage: a :removed artist's own account can still reach
-  # /vendor (on_mount(:require_vendor, ...) doesn't check artist status),
-  # and used to be able to self-resurrect straight to :active via the
+  # Regression coverage: a :removed artist's own account could once reach
+  # /vendor (since 2026-12-02 the guards send it to /vendor/removed), and
+  # used to be able to self-resurrect straight to :active via the
   # dashboard's "activate profile" toggle, or via the admin edit form's
   # status dropdown. The refusal lives in Artist.status_changeset/2, the
   # only changeset that takes a status, so every entry point gets it.
@@ -419,11 +420,15 @@ defmodule ArtsyNeighbor.ArtistsTest do
       assert Artists.get_artist!(artist.id).status == :removed
     end
 
-    test "other fields can still be edited on a :removed artist" do
+    # Through the admin form only, since 2026-12-02: the artist's own
+    # update_artist/2 is refused (see "a removed profile can't be changed").
+    test "other fields can still be edited on a :removed artist by the admin form" do
       artist = artist_fixture(%{status: :active})
       {:ok, removed} = Artists.soft_delete_artist(artist)
 
-      assert {:ok, updated} = Artists.update_artist(removed, %{bio: String.duplicate("y", 100)})
+      assert {:ok, updated} =
+               AdminArtists.update_artist(removed, %{bio: String.duplicate("y", 100)})
+
       assert updated.status == :removed
     end
 
@@ -1801,6 +1806,87 @@ defmodule ArtsyNeighbor.ArtistsTest do
       artist = artist_fixture(%{status: :active})
 
       assert {:ok, %Artist{status: :inactive}} = Artists.deactivate_artist(artist)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A removed profile can't be changed (audit S-8, 2026-12-02)
+  #
+  # Each test removes the profile and then uses the struct from *before*
+  # the removal, as a page opened earlier would.
+  # ---------------------------------------------------------------------------
+  describe "a removed profile can't be changed" do
+    setup do
+      artist = artist_fixture()
+      photo1 = artist_image_fixture(artist)
+      photo2 = artist_image_fixture(artist, %{path: "/second.jpg", position: 2})
+      {:ok, _removed} = Artists.soft_delete_artist(artist)
+      %{artist: artist, photo1: photo1, photo2: photo2}
+    end
+
+    test "its fields", %{artist: stale} do
+      assert Artists.update_artist(stale, %{bio: String.duplicate("New bio. ", 10)}) ==
+               {:error, :artist_removed}
+
+      changeset = Artists.change_artist(stale, %{nickname: "renamed"})
+      assert Artists.update_artist(changeset) == {:error, :artist_removed}
+      assert Artists.save_onboarding_progress(changeset, 3) == {:error, :artist_removed}
+
+      assert Artists.update_pickup_defaults(stale, %{default_pickup_address: "1 Elm St"}) ==
+               {:error, :artist_removed}
+
+      unchanged = Artists.get_artist!(stale.id)
+      assert unchanged.nickname == stale.nickname
+      assert unchanged.default_pickup_address == stale.default_pickup_address
+    end
+
+    test "its photos", %{photo1: photo1, photo2: photo2} do
+      assert Artists.swap_image_positions(photo1, photo2) == {:error, :artist_removed}
+      assert Artists.delete_artist_image(photo1) == {:error, :artist_removed}
+
+      assert Repo.get!(ArtistImage, photo1.id).position == 1
+      assert Repo.get!(ArtistImage, photo2.id).position == 2
+    end
+
+    test "a dashboard opened before the removal can't hide it (make it :inactive)" do
+      stale = artist_fixture()
+      product = product_fixture(%{artist_id: stale.id})
+      {:ok, _removed} = Artists.soft_delete_artist(stale)
+
+      # Put the work back to :available by hand (the removal archived
+      # it), so that the cascade in deactivate_artist/1 has something to
+      # change, and we can see that change undone.
+      Repo.update_all(from(p in Products.Product, where: p.id == ^product.id),
+        set: [status: "available"]
+      )
+
+      # stale.status is still :active.
+      assert Artists.deactivate_artist(stale) == {:error, :not_active}
+
+      assert Artists.get_artist!(stale.id).status == :removed
+      assert Products.get_product!(product.id).status == :available
+    end
+
+    test "the admin form can still edit it, and restore it", %{artist: stale} do
+      assert {:ok, edited} = AdminArtists.update_artist(stale, %{nickname: "fixed-by-admin"})
+      assert edited.nickname == "fixed-by-admin"
+
+      assert {:ok, restored} = Artists.change_status(Artists.get_artist!(stale.id), "inactive")
+      assert restored.status == :inactive
+    end
+
+    test "removing a profile that was deleted meanwhile gives :not_found" do
+      artist = artist_fixture()
+      {:ok, _} = Artists.hard_delete_artist(artist)
+
+      assert Artists.soft_delete_artist(artist) == {:error, :not_found}
+    end
+
+    test "an :inactive profile can still be changed" do
+      artist = artist_fixture()
+      {:ok, hidden} = Artists.deactivate_artist(artist)
+
+      assert {:ok, _} = Artists.update_artist(hidden, %{nickname: "still-mine"})
     end
   end
 end

@@ -10,6 +10,7 @@ defmodule ArtsyNeighbor.Conversations do
   import Ecto.Query, warn: false
   alias ArtsyNeighbor.Repo
 
+  alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Conversations.Conversation
   alias ArtsyNeighbor.Conversations.ConversationEvent
 
@@ -260,10 +261,57 @@ defmodule ArtsyNeighbor.Conversations do
   end
 
   @doc """
-    Creates a new conversation event of type "message" with the given attributes.
-    Attributes should include: conversation_id, actor_id, actor_type, body.
+  Saves a message from `actor_type` (:buyer, :vendor or :system) in the
+  conversation and tells the conversation page and the other side's inbox.
+
+  A vendor whose artist profile has been removed from the site
+  (Artists.soft_delete_artist/1) can still read their conversations but
+  not write: {:error, :artist_removed}. The profile's status is read from
+  the database, under a shared lock held until the message is saved
+  (Artists.removed_with_share_lock?/1), not from the conversation passed
+  in, which a page may have loaded before the removal. So a message
+  can't be saved just after a removal. (A profile the artist hid
+  themselves, :inactive, can still write to buyers.)
   """
+  def create_message_event(conversation, actor_id, :vendor, body) do
+    saved =
+      Repo.transact(fn ->
+        if Artists.removed_with_share_lock?(conversation.artist_id) do
+          {:error, :artist_removed}
+        else
+          save_message_event(conversation, actor_id, :vendor, body)
+        end
+      end)
+
+    announce_saved_message(saved, conversation, :vendor)
+  end
+
   def create_message_event(conversation, actor_id, actor_type, body) do
+    conversation
+    |> save_message_event(actor_id, actor_type, body)
+    |> announce_saved_message(conversation, actor_type)
+  end
+
+  @doc """
+  Tells every open conversation page with this artist that the artist's
+  profile has just been removed ({:artist_removed, artist_id}), so the
+  pages can show it at once: the buyer's warning, the vendor's read-only
+  notice. Called by Artists.soft_delete_artist/1 after its commit.
+  """
+  def announce_artist_removed(artist_id) do
+    conversation_ids =
+      Conversation
+      |> where([c], c.artist_id == ^artist_id)
+      |> select([c], c.id)
+      |> Repo.all()
+
+    Enum.each(conversation_ids, fn conversation_id ->
+      broadcast_to_conversation(conversation_id, {:artist_removed, artist_id})
+    end)
+  end
+
+  # The saving part of create_message_event/4.
+  defp save_message_event(conversation, actor_id, actor_type, body) do
     %ConversationEvent{event_type: :message}
     |> ConversationEvent.message_changeset(%{
       conversation_id: conversation.id,
@@ -272,7 +320,12 @@ defmodule ArtsyNeighbor.Conversations do
       body: body
     })
     |> Repo.insert()
-    |> case do
+  end
+
+  # The telling part of create_message_event/4, once the message is
+  # saved (and its transaction, if any, committed). Passes an error on.
+  defp announce_saved_message(saved, conversation, actor_type) do
+    case saved do
       {:ok, conv_event} ->
         # Stamp last_event_at on the conversation so unread queries work.
         now = DateTime.utc_now() |> DateTime.truncate(:second)
@@ -311,8 +364,8 @@ defmodule ArtsyNeighbor.Conversations do
 
         {:ok, conv_event}
 
-      {:error, changeset} ->
-        {:error, changeset}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -537,21 +590,41 @@ defmodule ArtsyNeighbor.Conversations do
   Only event_type: :message rows are deletable this way, and only by the
   user who sent them — :status_change events are the order's audit trail
   and are never deletable by anyone through this function.
+
+  A vendor whose artist profile has been removed can't delete their
+  messages either ({:error, :artist_removed}; see create_message_event/4).
   """
   def soft_delete_event(
         %ConversationEvent{event_type: :message, actor_id: actor_id} = event,
         user_id
       )
       when actor_id == user_id do
-    event
-    |> ConversationEvent.delete_changeset(%{status: :deleted})
-    |> Repo.update()
+    Repo.transact(fn ->
+      # Under a shared lock, as in create_message_event/4.
+      if event.actor_type == :vendor and
+           Artists.removed_with_share_lock?(conversation_artist_id(event.conversation_id)) do
+        {:error, :artist_removed}
+      else
+        event
+        |> ConversationEvent.delete_changeset(%{status: :deleted})
+        |> Repo.update()
+      end
+    end)
   end
 
   def soft_delete_event(%ConversationEvent{event_type: :message}, _user_id),
     do: {:error, :not_owner}
 
   def soft_delete_event(%ConversationEvent{}, _user_id), do: {:error, :not_a_message}
+
+  # The artist id of the conversation with this id (nil for a system
+  # conversation, or one that no longer exists).
+  defp conversation_artist_id(conversation_id) do
+    Conversation
+    |> where([c], c.id == ^conversation_id)
+    |> select([c], c.artist_id)
+    |> Repo.one()
+  end
 
   if Mix.env() != :prod do
     # Here, not at the top: only this dev-only function uses them, so in

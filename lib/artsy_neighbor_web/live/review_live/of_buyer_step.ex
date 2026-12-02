@@ -116,6 +116,10 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
         {:error, :edit_window_expired} ->
           {:noreply, assign(socket, :error, "The 30-day edit window for this review has closed.")}
 
+        # Removed since this page opened (Reviews.create_buyer_review/1).
+        {:error, :artist_removed} ->
+          {:noreply, assign(socket, :error, ArtsyNeighbor.Artists.removed_message())}
+
         {:error, changeset} ->
           msg =
             Ecto.Changeset.traverse_errors(changeset, fn {m, _opts} -> m end)

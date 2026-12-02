@@ -10,6 +10,8 @@ defmodule ArtsyNeighbor.Artists do
   alias ArtsyNeighbor.Accounts
   alias ArtsyNeighbor.HardDelete
   alias ArtsyNeighbor.Images
+  alias ArtsyNeighbor.Orders
+  alias ArtsyNeighbor.Conversations
   alias ArtsyNeighbor.Artists.Artist
   alias ArtsyNeighbor.Artists.ArtistImage
   alias ArtsyNeighbor.Products.ProductCollection
@@ -355,33 +357,118 @@ defmodule ArtsyNeighbor.Artists do
   Stamps onboarding_step onto the changeset, then:
   - If the artist is new (no id): inserts artist + default collection atomically.
   - If the artist already exists: updates in place.
-  Returns {:ok, artist} or {:error, changeset}.
+  Returns {:ok, artist} or {:error, changeset}; for an existing profile
+  also {:error, :artist_removed} or {:error, :not_found} (see
+  update_artist/1).
   """
   def save_onboarding_progress(%Ecto.Changeset{} = changeset, step) do
     changeset = Ecto.Changeset.put_change(changeset, :onboarding_step, step)
 
     case changeset.data.id do
       nil -> create_artist(changeset)
-      _id -> Repo.update(changeset)
+      _id -> update_artist(changeset)
     end
   end
 
   @doc """
-  Updates an artist's profile fields.
+  Updates an artist's profile fields (the vendor's profile form).
 
   Never changes the status: the profile changeset
   (`Artist.activation_changeset/2`) doesn't take one, so a status sent
   along with a form is ignored. Status changes go through
   `change_status/2` and the functions it uses.
+
+  Refused with `{:error, :artist_removed}` once the profile has been
+  removed from the site (see "Removed profiles" below), and
+  `{:error, :not_found}` if it was deleted meanwhile. The admin form
+  uses update_artist_any_status/1 instead.
   """
   def update_artist(%Ecto.Changeset{} = changeset) do
-    Repo.update(changeset)
+    change_unless_removed(changeset.data.id, fn _locked -> Repo.update(changeset) end)
   end
 
   def update_artist(%Artist{} = artist, attrs \\ %{}) do
     artist
     |> change_artist(attrs)
-    |> Repo.update()
+    |> update_artist()
+  end
+
+  @doc """
+  Like update_artist/1, but also for a removed profile: only for the
+  admin form (`AdminArtists.update_artist/2`), which saves the fields
+  before changing the status, so it must be able to edit a removed
+  profile and restore it in the same save.
+  """
+  def update_artist_any_status(%Ecto.Changeset{} = changeset) do
+    Repo.update(changeset)
+  end
+
+  # --- Removed profiles -----------------------------------------------
+  #
+  # Once a profile is :removed (soft_delete_artist/1), the artist can
+  # still look at it, but nothing about it can change: not its fields,
+  # photos, pick-up defaults or status (audit S-8). The functions here
+  # don't know who is acting, so this holds for admins too, except
+  # through update_artist_any_status/1, change_status/2 and
+  # restore_artist/1, the admin form's ways of editing and restoring
+  # a removed profile.
+  #
+  # The status is checked on the database row, locked, not on the
+  # struct a page passed in: a page opened before the removal still has
+  # the profile as it was then. Other contexts check it the same way
+  # with removed_with_share_lock?/1.
+  #
+  # Lock order (audit S-8 review): whatever changes something of an
+  # artist locks the artist's row FIRST, then what it changes (their
+  # works, collections, photos, orders). Removing or hiding a profile
+  # locks the artist for update; Products, Conversations, Reviews and
+  # Orders.create_order/4 lock it for share. So a removal and a change
+  # take turns, instead of each holding a row the other one is waiting
+  # for (a deadlock: Postgres would undo one of them with an error).
+  # The one exception is a change to an existing order, which locks the
+  # order first and reads the artist without a lock (see
+  # refuse_removed_vendor/4 in Orders).
+
+  @doc """
+  True if the artist's profile is :removed. Reads the status with a
+  shared lock (FOR SHARE), so call it inside a transaction, before
+  locking anything else of the artist's: until that transaction ends,
+  the profile can't be removed (soft_delete_artist/1 waits), so a change
+  checked here can't slip in just after a removal. False for no artist
+  (nil, or deleted).
+  """
+  def removed_with_share_lock?(nil), do: false
+
+  def removed_with_share_lock?(artist_id) do
+    status =
+      Artist
+      |> where([a], a.id == ^artist_id)
+      |> select([a], a.status)
+      |> lock("FOR SHARE")
+      |> Repo.one()
+
+    status == :removed
+  end
+
+  @doc "What a page tells an artist whose removed profile can't be changed."
+  def removed_message do
+    "Your artist profile has been removed from the site, so it can't be " <>
+      "changed. If you think this is a mistake, please contact us."
+  end
+
+  # Runs `change` with the artist as it is now, its row locked until the
+  # transaction ends, unless the profile is :removed
+  # ({:error, :artist_removed}) or no longer exists ({:error, :not_found}).
+  # `change` returns {:ok, result} or {:error, reason}; an error undoes
+  # everything it wrote.
+  defp change_unless_removed(artist_id, change) do
+    Repo.transact(fn ->
+      case lock_artist_if_exists(artist_id) do
+        nil -> {:error, :not_found}
+        %Artist{status: :removed} -> {:error, :artist_removed}
+        locked -> change.(locked)
+      end
+    end)
   end
 
   # --- Status changes -------------------------------------------------
@@ -392,7 +479,8 @@ defmodule ArtsyNeighbor.Artists do
   #                            (and refuses :removed -> :active);
   #   * deactivate_artist/1  — :active -> :inactive; hides their
   #                            :available products (-> :unavailable);
-  #   * soft_delete_artist/1 — -> :removed; archives all their products;
+  #   * soft_delete_artist/1 — -> :removed; archives all their products
+  #                            and cancels their open orders;
   #   * restore_artist/1     — :removed -> :inactive.
   # change_status/2 picks the right one, for a form that offers a status
   # choice (the admin artist form).
@@ -497,6 +585,14 @@ defmodule ArtsyNeighbor.Artists do
     |> Repo.one!()
   end
 
+  # The same, but nil if the profile no longer exists.
+  defp lock_artist_if_exists(artist_id) do
+    Artist
+    |> where([a], a.id == ^artist_id)
+    |> lock("FOR UPDATE")
+    |> Repo.one()
+  end
+
   # Used by deactivate_artist/1: "an artist leaving :active hides their
   # available products". A thin, readably-named wrapper around
   # cascade_products_status/3 below, which also backs soft_delete_artist/1
@@ -532,11 +628,14 @@ defmodule ArtsyNeighbor.Artists do
   @doc """
   Updates the vendor's default pickup address/instructions (used to prefill
   the Schedule Pick-up form). See Artist.pickup_defaults_changeset/2.
+  Refused for a removed profile (see "Removed profiles" above).
   """
   def update_pickup_defaults(%Artist{} = artist, attrs) do
-    artist
-    |> Artist.pickup_defaults_changeset(attrs)
-    |> Repo.update()
+    change_unless_removed(artist.id, fn _locked ->
+      artist
+      |> Artist.pickup_defaults_changeset(attrs)
+      |> Repo.update()
+    end)
   end
 
   @doc """
@@ -552,16 +651,54 @@ defmodule ArtsyNeighbor.Artists do
   pause (:active -> :inactive) that only touches currently-:available
   products and leaves already-:archived ones alone — this function is the
   heavier, admin-initiated removal.
+
+  Also cancels every open order (:requested or :confirmed) of the artist,
+  each with a message from the platform to the buyer in the order's
+  conversation (Orders.cancel_open_orders_of_removed_artist/1). Those
+  messages are sent only once everything is saved. restore_artist/1
+  doesn't bring the orders back.
+
+  The artist's row is locked first and read again, so the change is
+  decided from the profile as it is now, and no order can be placed,
+  and no work changed, while it happens (see "Lock order" below).
+
+  Returns {:ok, removed_artist}, {:error, :not_found} if the profile no
+  longer exists, or {:error, reason} if cancelling an order failed
+  (then nothing is changed).
   """
   def soft_delete_artist(%Artist{} = artist) do
-    Repo.transaction(fn ->
-      cascade_products_status(artist.id, nil, :archived)
+    result =
+      Repo.transact(fn ->
+        case lock_artist_if_exists(artist.id) do
+          nil -> {:error, :not_found}
+          locked -> remove_locked_artist(locked)
+        end
+      end)
 
-      case artist |> Artist.status_changeset(%{status: :removed}) |> Repo.update() do
-        {:ok, updated} -> Repo.preload(updated, [:artist_images])
-        {:error, changeset} -> Repo.rollback(changeset)
-      end
-    end)
+    case result do
+      {:ok, %{artist: removed, events: events}} ->
+        # Only now, after the commit, are buyer and vendor told: the
+        # cancelled orders, and every open conversation page with this
+        # artist (the buyer's page then shows its warning).
+        Orders.announce_order_events(events)
+        Conversations.announce_artist_removed(removed.id)
+        {:ok, removed}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # The work of soft_delete_artist/1, inside its transaction, the
+  # artist's row already locked.
+  defp remove_locked_artist(locked) do
+    cascade_products_status(locked.id, nil, :archived)
+
+    with {:ok, events} <- Orders.cancel_open_orders_of_removed_artist(locked.id),
+         {:ok, removed} <-
+           locked |> Artist.status_changeset(%{status: :removed}) |> Repo.update() do
+      {:ok, %{artist: Repo.preload(removed, [:artist_images]), events: events}}
+    end
   end
 
   @doc """
@@ -589,18 +726,31 @@ defmodule ArtsyNeighbor.Artists do
   Does not cascade back on reactivation (activate_artist/1): a vendor's
   products stay :unavailable until each is published again
   (Products.publish_product/2; no button for it yet, NOTES #16).
-  """
-  def deactivate_artist(%Artist{status: :active} = artist) do
-    Repo.transact(fn ->
-      cascade_available_products_to_unavailable(artist.id)
 
-      artist
-      |> Artist.status_changeset(%{status: :inactive})
-      |> Repo.update()
+  Decided from the profile as it is now (its row locked and read
+  again), not from the struct passed in: a dashboard opened before an
+  admin removed the profile still shows it as :active, and must not
+  turn the removed profile into an :inactive one. The artist's row is
+  locked first (see "Lock order" below).
+  """
+  def deactivate_artist(%Artist{} = artist) do
+    Repo.transact(fn ->
+      case lock_artist_if_exists(artist.id) do
+        nil ->
+          {:error, :not_found}
+
+        %Artist{status: :active} = locked ->
+          cascade_available_products_to_unavailable(locked.id)
+
+          locked
+          |> Artist.status_changeset(%{status: :inactive})
+          |> Repo.update()
+
+        _not_active ->
+          {:error, :not_active}
+      end
     end)
   end
-
-  def deactivate_artist(%Artist{}), do: {:error, :not_active}
 
   @doc """
   Reverses soft_delete_artist/1, setting status back to :inactive — not
@@ -789,11 +939,14 @@ defmodule ArtsyNeighbor.Artists do
   @doc """
   Swaps the position values of two ArtistImage records atomically.
   Used for reordering images up/down in the profile form.
+  Refused for a removed profile (see "Removed profiles" above).
   """
   def swap_image_positions(%ArtistImage{} = img1, %ArtistImage{} = img2) do
-    Repo.transaction(fn ->
-      {:ok, _} = update_artist_image(img1, %{position: img2.position})
-      {:ok, _} = update_artist_image(img2, %{position: img1.position})
+    change_unless_removed(img1.artist_id, fn _locked ->
+      with {:ok, moved1} <- update_artist_image(img1, %{position: img2.position}),
+           {:ok, moved2} <- update_artist_image(img2, %{position: img1.position}) do
+        {:ok, {moved1, moved2}}
+      end
     end)
   end
 
@@ -817,7 +970,8 @@ defmodule ArtsyNeighbor.Artists do
   makes all their products unavailable (deactivate_artist/1).
 
   Also returns `{:error, :not_found}` if the photo was already removed
-  (e.g. in another browser tab).
+  (e.g. in another browser tab), and `{:error, :artist_removed}` for a
+  removed profile (see "Removed profiles" above).
 
   Once the row is deleted, the photo's files are deleted from storage
   too, in the background (`Images.delete_files_of_deleted_row/1`):
@@ -842,6 +996,9 @@ defmodule ArtsyNeighbor.Artists do
       cond do
         current_image == nil ->
           {:error, :not_found}
+
+        artist.status == :removed ->
+          {:error, :artist_removed}
 
         artist.status == :active and count_profile_photos(artist.id) <= 1 ->
           {:error, :last_photo_of_active_profile}

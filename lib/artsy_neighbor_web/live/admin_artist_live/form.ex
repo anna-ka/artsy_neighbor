@@ -1,6 +1,11 @@
 defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   use ArtsyNeighborWeb, :live_view
 
+  # Artists refuses photo changes on a removed profile, for admins too
+  # (see "Removed profiles" in Artists).
+  @msg_removed_profile_photos "This profile has been removed. " <>
+                                "To change its photos, restore it first (status Inactive)."
+
   alias ArtsyNeighborWeb.UnexpectedEvent
 
   alias ArtsyNeighbor.Admin.AdminArtists
@@ -74,8 +79,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
     index = Enum.find_index(images, fn img -> img.id == id end)
 
     if index && index > 0 do
-      Artists.swap_image_positions(Enum.at(images, index), Enum.at(images, index - 1))
-      {:noreply, reload_existing_images(socket)}
+      swap_images(socket, Enum.at(images, index), Enum.at(images, index - 1))
     else
       {:noreply, socket}
     end
@@ -88,8 +92,7 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
     index = Enum.find_index(images, fn img -> img.id == id end)
 
     if index && index < length(images) - 1 do
-      Artists.swap_image_positions(Enum.at(images, index), Enum.at(images, index + 1))
-      {:noreply, reload_existing_images(socket)}
+      swap_images(socket, Enum.at(images, index), Enum.at(images, index + 1))
     else
       {:noreply, socket}
     end
@@ -112,6 +115,9 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
            socket
            |> reload_existing_images()
            |> put_flash(:info, "That photo had already been removed.")}
+
+        {:error, :artist_removed} ->
+          {:noreply, put_flash(socket, :error, @msg_removed_profile_photos)}
 
         {:error, :last_photo_of_active_profile} ->
           {:noreply,
@@ -172,6 +178,23 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
     UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
+  # Swaps the places of two photos, or says why that was refused.
+  defp swap_images(socket, image1, image2) do
+    case Artists.swap_image_positions(image1, image2) do
+      {:ok, _} ->
+        {:noreply, reload_existing_images(socket)}
+
+      {:error, :artist_removed} ->
+        {:noreply, put_flash(socket, :error, @msg_removed_profile_photos)}
+
+      {:error, _other} ->
+        {:noreply,
+         socket
+         |> reload_existing_images()
+         |> put_flash(:error, "That photo couldn't be moved. Please try again.")}
+    end
+  end
+
   defp reload_existing_images(socket) do
     artist = Artists.get_artist!(socket.assigns.artist.id)
     assign(socket, :existing_profile_images, artist.artist_images)
@@ -185,18 +208,24 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
   #   3. the status, if the dropdown asks for a different one, through
   #      Artists.change_status/2, which applies the rules (e.g. a public
   #      profile needs a photo, so the photos must be saved first).
+  # Except: a removed profile that the dropdown takes out of "removed" is
+  # restored (to inactive) before step 2, since a removed profile's
+  # photos can't change (see "Removed profiles" in Artists).
   defp save_artist(socket, :edit, artist_params) do
-    case AdminArtists.update_artist(socket.assigns.artist, artist_params) do
-      {:ok, artist} ->
-        save_photos(
-          socket,
-          artist,
-          artist_params["status"],
-          "Artist profile is updated successfully."
-        )
+    requested_status = artist_params["status"]
 
+    with {:ok, artist} <- AdminArtists.update_artist(socket.assigns.artist, artist_params),
+         {:ok, artist} <- restore_if_asked(artist, requested_status) do
+      save_photos(socket, artist, requested_status, "Artist profile is updated successfully.")
+    else
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, :form, to_form(changeset))}
+
+      {:error, {:not_restored, reason}} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "The profile is saved, but it couldn't be restored: #{reason}")
+         |> push_navigate(to: ~p"/admin/artists/#{socket.assigns.artist.id}/edit")}
     end
   end
 
@@ -214,6 +243,19 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Form do
         {:noreply, assign(socket, :form, to_form(changeset))}
     end
   end
+
+  # Restores a removed profile when the dropdown asks for any other
+  # status. {:ok, artist} (restored, or unchanged), or
+  # {:error, {:not_restored, reason_in_words}}.
+  defp restore_if_asked(%Artist{status: :removed} = artist, requested_status)
+       when requested_status not in [nil, "", "removed"] do
+    case AdminArtists.restore_artist(artist) do
+      {:ok, restored} -> {:ok, restored}
+      {:error, reason} -> {:error, {:not_restored, inspect(reason)}}
+    end
+  end
+
+  defp restore_if_asked(artist, _requested_status), do: {:ok, artist}
 
   # Step 2. What step 3 needs is kept in assigns until the photos are done.
   defp save_photos(socket, artist, requested_status, success_message) do

@@ -85,6 +85,11 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
             |> assign(:other_name, other_name)
             |> assign(:other_thumbnail, other_thumbnail)
             |> assign(:can_report_buyer, can_report_buyer?(conversation, current_role))
+            |> assign(:removed_vendor, removed_vendor?(conversation, current_role))
+            |> assign(
+              :artist_removed_for_buyer,
+              artist_removed_for_buyer?(conversation, current_role)
+            )
             |> assign(:form, to_form(msg_changeset))
             |> assign(
               :open_orders,
@@ -158,6 +163,20 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
               </div>
             </div>
 
+            <%!-- Warns the buyer when the artist's profile has been removed
+                 from the site (audit S-8): they may still write, but the
+                 artist can't answer, and should be treated with care. --%>
+            <div
+              :if={@artist_removed_for_buyer}
+              id="artist-removed-warning"
+              role="alert"
+              class="alert alert-warning mb-6 text-base"
+            >
+              <p>
+                <strong>This artist's profile has been removed from {ArtsyNeighbor.platform_name()}</strong>, and they can't reply here any more. Please be careful: don't send them money or personal details, and don't arrange to meet them. If anything about this worries you, please contact us.
+              </p>
+            </div>
+
             <%!-- Message thread --%>
             <ul
               id="msg-list"
@@ -198,7 +217,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
                           else: "#{@other_name} (#{other_role_label})"}
                       </span>
                       <button
-                        :if={is_mine and not is_deleted}
+                        :if={is_mine and not is_deleted and not @removed_vendor}
                         phx-click="delete_message"
                         phx-value-id={message.id}
                         data-confirm="Delete this message?"
@@ -225,8 +244,15 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
               </li>
             </ul>
 
+            <%!-- A vendor whose profile was removed can read but not write. --%>
+            <div :if={@removed_vendor} class="border-t border-base-200 pt-4">
+              <p id="removed-vendor-notice" class="text-base-content/70">
+                {removed_vendor_message()}
+              </p>
+            </div>
+
             <%!-- Compose area — hidden for system conversations (users cannot reply to the platform) --%>
-            <div :if={not @is_system} class="border-t border-base-200 pt-4">
+            <div :if={not @is_system and not @removed_vendor} class="border-t border-base-200 pt-4">
               <.form
                 for={@form}
                 id={"new_msg-#{@message_key}"}
@@ -620,6 +646,14 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
          |> assign(:form, to_form(msg_changeset))
          |> update(:message_key, fn key -> key + 1 end)}
 
+      # The profile was removed while this page was open.
+      {:error, :artist_removed} ->
+        {:noreply,
+         socket
+         |> assign(:removed_vendor, true)
+         |> assign(:can_report_buyer, false)
+         |> put_flash(:error, removed_vendor_message())}
+
       {:error, changeset} ->
         {:noreply, assign(socket, :form, to_form(changeset))}
     end
@@ -636,7 +670,16 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
          {:ok, updated_event} <- Conversations.soft_delete_event(event, user_id) do
       {:noreply, stream_insert(socket, :messages, updated_event)}
     else
-      _ -> {:noreply, put_flash(socket, :error, "Couldn't delete that message.")}
+      # The profile was removed while this page was open.
+      {:error, :artist_removed} ->
+        {:noreply,
+         socket
+         |> assign(:removed_vendor, true)
+         |> assign(:can_report_buyer, false)
+         |> put_flash(:error, removed_vendor_message())}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Couldn't delete that message.")}
     end
   end
 
@@ -836,6 +879,24 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
     UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
+  # The artist's profile was just removed (Artists.soft_delete_artist/1,
+  # through Conversations.announce_artist_removed/1): read the
+  # conversation again and show it at once, the buyer's warning or the
+  # vendor's read-only notice.
+  def handle_info({:artist_removed, _artist_id}, socket) do
+    conversation =
+      Conversations.get_conversation_with_participants(socket.assigns.conversation.id)
+
+    role = socket.assigns.current_role
+
+    {:noreply,
+     socket
+     |> assign(:conversation, conversation)
+     |> assign(:removed_vendor, removed_vendor?(conversation, role))
+     |> assign(:artist_removed_for_buyer, artist_removed_for_buyer?(conversation, role))
+     |> assign(:can_report_buyer, can_report_buyer?(conversation, role))}
+  end
+
   def handle_info({:new_message, conv_event}, socket) do
     socket =
       if conv_event.event_type == :status_change do
@@ -864,11 +925,41 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   # report page will open for them (Reviews.may_report_buyer?/2: an
   # order or a message from the buyer). An empty conversation, made by
   # a buyer who pressed "Message artist" and never wrote, has no link.
+  # A vendor whose profile has been removed can't report (as
+  # Reviews.may_report?/2 says), so no link for them either.
+  defp can_report_buyer?(%{artist: %{status: :removed}}, :vendor), do: false
+
   defp can_report_buyer?(conversation, :vendor) do
     Reviews.may_report_buyer?(conversation.artist_id, conversation.buyer_id)
   end
 
   defp can_report_buyer?(_conversation, _role), do: false
+
+  # True when the viewer is this conversation's artist and their profile
+  # has been removed from the site (Artists.soft_delete_artist/1): they
+  # can read the conversation but not write in it. The artist was loaded
+  # with the conversation in handle_params/3; sending checks again
+  # (Conversations.create_message_event/4 refuses), in case the profile
+  # is removed while the page is open.
+  defp removed_vendor?(conversation, :vendor) do
+    conversation.artist.status == :removed
+  end
+
+  defp removed_vendor?(_conversation, _role), do: false
+
+  defp removed_vendor_message do
+    "Your artist profile has been removed from the site, so you can read " <>
+      "this conversation but can't send or delete messages. If you think " <>
+      "this is a mistake, please contact us."
+  end
+
+  # True when the viewer is the buyer and the artist's profile has been
+  # removed from the site: the page warns them (see the template).
+  defp artist_removed_for_buyer?(conversation, :buyer) do
+    conversation.artist.status == :removed
+  end
+
+  defp artist_removed_for_buyer?(_conversation, _role), do: false
 
   # True when the viewer is the artist of this conversation. current_role
   # is worked out on the server in handle_params/3, never taken from the

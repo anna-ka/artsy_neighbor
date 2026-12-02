@@ -1493,4 +1493,67 @@ defmodule ArtsyNeighbor.ReviewsTest do
       assert Reviews.get_flags_for("vendor", artist_a.id) == []
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # A removed artist and their reviews of buyers (audit S-8, 2026-12-02)
+  # ---------------------------------------------------------------------------
+  describe "an artist whose profile was removed" do
+    setup do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+      %{buyer: buyer, artist: artist, order: order}
+    end
+
+    test "can't write, change or delete a review of a buyer; an admin can still delete it",
+         %{buyer: buyer, artist: artist, order: order} do
+      attrs = %{order_id: order.id, reviewer_id: artist.user_id, buyer_id: buyer.id}
+      review = buyer_review_fixture(attrs)
+      other_order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+
+      {:ok, _} = ArtsyNeighbor.Artists.soft_delete_artist(artist)
+
+      assert Reviews.create_buyer_review(
+               %{attrs | order_id: other_order.id}
+               |> Map.put(:stars, 2)
+             ) ==
+               {:error, :artist_removed}
+
+      assert Reviews.update_buyer_review(review, %{stars: 1}) == {:error, :artist_removed}
+      assert Reviews.soft_delete_buyer_review(review) == {:error, :artist_removed}
+      assert Repo.get!(BuyerReview, review.id).stars == 5
+
+      assert {:ok, removed} = Reviews.soft_delete_buyer_review(review, admin: true)
+      assert removed.status == :removed
+    end
+
+    test "a report of a buyer is refused when it is sent", %{buyer: buyer, artist: artist} do
+      {:ok, _} = ArtsyNeighbor.Artists.soft_delete_artist(artist)
+
+      assert Reviews.create_flag(%{
+               subject_type: "buyer",
+               subject_id: buyer.id,
+               reason: "Rude and threatening messages.",
+               reporter_id: artist.user_id
+             }) == {:error, :artist_removed}
+
+      # Reporting something else, as any user, still works.
+      assert {:ok, _flag} =
+               Reviews.create_flag(%{
+                 subject_type: "vendor",
+                 subject_id: artist_fixture().id,
+                 reason: "Sells copies of other people's work.",
+                 reporter_id: artist.user_id
+               })
+    end
+
+    test "can't report a buyer", %{buyer: buyer, artist: artist} do
+      {:ok, removed} = ArtsyNeighbor.Artists.soft_delete_artist(artist)
+      {:ok, resolved} = Reviews.resolve_subject("buyer", buyer.id)
+
+      # The scope still holds the artist as loaded before the removal.
+      refute Reviews.may_report?(%{user: nil, artist: artist}, resolved)
+      refute Reviews.may_report?(%{user: nil, artist: removed}, resolved)
+    end
+  end
 end

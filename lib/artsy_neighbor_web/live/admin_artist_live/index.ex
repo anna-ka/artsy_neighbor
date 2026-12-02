@@ -19,18 +19,32 @@ defmodule ArtsyNeighborWeb.AdminArtistLive.Index do
   end
 
   @impl true
+  # Removing also cancels the artist's open orders
+  # (Artists.soft_delete_artist/1), which can fail; then nothing changes.
   def handle_event("remove", %{"id" => id}, socket) do
     artist = AdminArtists.get_artist!(id)
-    {:ok, updated_artist} = AdminArtists.soft_delete_artist(artist)
 
-    message = "Artist #{artist.nickname} has been marked as removed."
+    case AdminArtists.soft_delete_artist(artist) do
+      {:ok, updated_artist} ->
+        message = "Artist #{artist.nickname} has been marked as removed."
 
-    socket =
-      socket
-      |> stream_insert(:artists, updated_artist)
-      |> put_flash(:info, message)
+        {:noreply,
+         socket
+         |> stream_insert(:artists, updated_artist)
+         |> put_flash(:info, message)}
 
-    {:noreply, socket}
+      {:error, :not_found} ->
+        {:noreply, put_flash(socket, :error, "That artist no longer exists.")}
+
+      {:error, reason} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Artist #{artist.nickname} could not be removed (#{inspect(reason)}). " <>
+             "Nothing was changed. Please try again."
+         )}
+    end
   end
 
   # Reverses "remove" — see AdminArtists.restore_artist/1 /
