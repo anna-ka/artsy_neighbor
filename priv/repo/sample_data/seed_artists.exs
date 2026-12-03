@@ -5,8 +5,9 @@
 # Their profile photos are plain generated squares with their initials
 # (priv/static/images/seed/old/): the pictures they had before were
 # small, of unknown origin, and only ever on the developer's Mac. Their
-# works use a few site images from priv/static/images/, some of them
-# many times.
+# works use a few older pictures, some of them many times, also in
+# priv/static/images/seed/old/ (moved there 2026-12-03: only seed/ and
+# site/ go into the deployed image, see .dockerignore).
 
 seed_work = fn title, descr, price, category, photos, extra ->
   Map.merge(
@@ -52,7 +53,7 @@ end
             "Abstract painting",
             299.99,
             "Paintings",
-            ["painting.jpg", "ocean-painting.jpg", "urban-painting.jpg"],
+            ["seed/old/painting.jpg", "seed/old/ocean-painting.jpg", "seed/old/urban-painting.jpg"],
             %{width: 60, length: 90, units: "cm", materials: "Oil on canvas, stretched linen"}
           ),
           seed_work.(
@@ -60,7 +61,7 @@ end
             "Landscape painting",
             349.99,
             "Paintings",
-            ["ocean-painting.jpg", "painting.jpg", "urban-painting.jpg"],
+            ["seed/old/ocean-painting.jpg", "seed/old/painting.jpg", "seed/old/urban-painting.jpg"],
             %{width: 45, length: 60, units: "cm", materials: "Acrylic on canvas"}
           ),
           seed_work.(
@@ -68,7 +69,7 @@ end
             "Modern painting",
             275.00,
             "Paintings",
-            ["urban-painting.jpg"],
+            ["seed/old/urban-painting.jpg"],
             %{width: 50, length: 70, units: "cm", materials: "Oil and acrylic on canvas"}
           ),
           seed_work.(
@@ -76,7 +77,7 @@ end
             "Impressionist",
             425.00,
             "Paintings",
-            ["painting.jpg"],
+            ["seed/old/painting.jpg"],
             %{}
           )
         ]
@@ -132,7 +133,7 @@ end
             "Handcrafted necklace",
             125.50,
             "Jewelry",
-            ["necklace.jpg", "necklace.jpg", "necklace.jpg"],
+            ["seed/old/necklace.jpg", "seed/old/necklace.jpg", "seed/old/necklace.jpg"],
             %{length: 45, units: "cm", materials: "Sterling silver, handmade chain"}
           ),
           seed_work.(
@@ -140,7 +141,7 @@ end
             "Statement necklace",
             189.99,
             "Jewelry",
-            ["necklace.jpg"],
+            ["seed/old/necklace.jpg"],
             %{}
           ),
           seed_work.(
@@ -148,7 +149,7 @@ end
             "Artisan necklace",
             95.00,
             "Jewelry",
-            ["necklace.jpg"],
+            ["seed/old/necklace.jpg"],
             %{}
           ),
           seed_work.(
@@ -156,7 +157,7 @@ end
             "Silver moon pendant",
             215.00,
             "Jewelry",
-            ["necklace.jpg"],
+            ["seed/old/necklace.jpg"],
             %{}
           )
         ]
@@ -192,7 +193,7 @@ end
             "Ceramic drinkware",
             35.00,
             "Pottery",
-            ["mug.jpg", "pottery-cat.jpg", "mug.jpg"],
+            ["seed/old/mug.jpg", "seed/old/pottery-cat.jpg", "seed/old/mug.jpg"],
             %{width: 9, height: 11, units: "cm", materials: "Stoneware clay, food-safe glaze"}
           ),
           seed_work.(
@@ -200,7 +201,7 @@ end
             "Rustic drinkware",
             42.50,
             "Pottery",
-            ["mug.jpg"],
+            ["seed/old/mug.jpg"],
             %{}
           ),
           seed_work.(
@@ -208,7 +209,7 @@ end
             "Ceramic figurine",
             125.00,
             "Sculptures",
-            ["pottery-cat.jpg"],
+            ["seed/old/pottery-cat.jpg"],
             %{}
           ),
           seed_work.(
@@ -216,7 +217,7 @@ end
             "Mug set, drinkware",
             85.00,
             "Pottery",
-            ["mug.jpg"],
+            ["seed/old/mug.jpg"],
             %{}
           )
         ]
@@ -252,7 +253,7 @@ end
             "Hand-knit sweater",
             145.00,
             "Clothing",
-            ["sweater.jpg"],
+            ["seed/old/sweater.jpg"],
             %{}
           ),
           seed_work.(
@@ -260,7 +261,7 @@ end
             "Cable-knit sweater",
             165.00,
             "Clothing",
-            ["sweater.jpg"],
+            ["seed/old/sweater.jpg"],
             %{}
           ),
           seed_work.(
@@ -268,7 +269,7 @@ end
             "Woven wearable art",
             178.50,
             "Fiber Art",
-            ["sweater.jpg", "sweater.jpg", "sweater.jpg"],
+            ["seed/old/sweater.jpg", "seed/old/sweater.jpg", "seed/old/sweater.jpg"],
             %{}
           ),
           seed_work.(
@@ -276,7 +277,7 @@ end
             "Handwoven pullover",
             195.00,
             "Clothing",
-            ["sweater.jpg"],
+            ["seed/old/sweater.jpg"],
             %{}
           )
         ]

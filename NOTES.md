@@ -20,8 +20,9 @@ which is mechanical and done once, up front.
    trim, compose-box bug).
 1. **Design system + branding** — mockups → pick a direction → DaisyUI
    theme, layout/nav (incl. the small-screen nav issue), shared
-   components, LocalPalette name (#14), a favicon (`/images/favicon.ico`
-   currently 404s on every page); restyle only the key public pages
+   components, LocalPalette name (#14), a favicon (*2026-12-03:* the
+   link pointed at a missing `/images/favicon.ico`; it now uses
+   Phoenix's default `/favicon.ico`, still to be replaced); restyle only the key public pages
    (home, artist page, store). Later pages get the new look as they are
    built or reworked. Consider a throwaway branch for trying directions.
    Agreed approach (2026-09-25):
@@ -1130,8 +1131,10 @@ which is mechanical and done once, up front.
         (`get_or_create_system_conversation/1` still returns the
         error, as the audit noted). Added `RateLimit.reset/2` (console:
         let someone in again; tests).
-     5. *Added 2026-12-02 (developer's decision): right after S-6,*
-        **update the dependencies with security advisories.** `mix
+     5. *Added 2026-12-02 (developer's decision): right after S-6;*
+        *moved 2026-12-03 (her decision): after the next security fix
+        instead, since it needs downloads (done at home).*
+        **Update the dependencies with security advisories.** `mix
         deps.get` (while adding Hammer) reported:
         - HIGH: `phoenix` 1.8.16 (EEF-CVE-2026-129344, -128361),
           `ex_aws` 2.7.0 (-59698 `..` in S3 keys, -59697), `ex_aws_s3`
@@ -1151,6 +1154,29 @@ which is mechanical and done once, up front.
         the Fly preview (Tigris). One commit, on its own. Later:
         `mix deps.get` shows advisories every time; a regular check
         (`mix hex.audit` / `mix deps.audit` in precommit) is S-17.
+     6. *DONE 2026-12-03:* **S-10, dev-only files in the Docker
+        image.** `fly deploy` sends the project folder as it is on the
+        Mac, so everything under `priv/` went into the image, and
+        anything under `priv/static/images/` can be downloaded by name.
+        `.dockerignore` now leaves out `priv/static/images/` except
+        `site/`, `seed/` and the five category pictures the sample
+        categories use (`cat-painting`, `cat-sculpture`, `cat-jewelry`,
+        `cat-sewing`, `pottery-cat`, named one by one), plus
+        `priv/static/notes/`, `priv/table-definitions/` and every
+        `.DS_Store`. The six original seed artists' works used loose
+        pictures from `priv/static/images/` (mug, necklace, paintings,
+        sweater, pottery-cat): moved (pottery-cat copied, the category
+        still uses it) into `images/seed/old/`, and a test in
+        `sample_data_test.exs` now checks that every sample photo is
+        under `images/seed/`. Checked by exporting the build context
+        with Docker (images 67 MB → 18 MB). Also fixed (her
+        /code-review): the favicon link pointed at
+        `/images/favicon.ico`, which doesn't exist; it now uses
+        Phoenix's default `/favicon.ico` until the real one (step 1).
+        Still to check in the deployed image: `docs/private/`
+        deployment plan, step A.6. Building from a clean `git clone`
+        (the audit's other idea) not done: it would change the deploy
+        steps.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`
@@ -1257,6 +1283,26 @@ which is mechanical and done once, up front.
    since the alerts need mail too.
 6. **Developer's own rehearsal** on the deployed site, as vendor, buyer,
    and admin; fix what turns up. Then **invite testers**.
+   *Added 2026-12-03 (after S-10):* before testers, check what is
+   inside the deployed image (`docs/private/` deployment plan, step
+   A.6) and clean up the dev-only leftovers still there:
+   - the five loose category pictures (`priv/static/images/cat-*.jpg`,
+     `pottery-cat.jpg`) that `.dockerignore` lets through only because
+     the sample categories point at them. When the categories and
+     their pictures are redone, put the new pictures under
+     `images/seed/` (or `site/`) and delete those five `!` lines in
+     `.dockerignore`. Every other picture the site or the sample data
+     needs is already under `images/seed/` or `images/site/` (the
+     seed artists' work pictures moved to `images/seed/old/` with
+     S-10; a test checks the sample data);
+   - the unused `PageController` (no routes) with its templates
+     `page_html/first.html.heex` (points at loose `artist-hero.jpg` /
+     `pottery-cat.jpg`) and `home.html.heex` (Phoenix's own welcome
+     page), and the loose images git
+     still tracks in `priv/static/images/` (no longer shipped, but
+     clutter);
+   - anything else new in `priv/` that shouldn't ship (`.dockerignore`
+     has to be updated by hand; git ignoring a file isn't enough).
 7. **Before public launch** — full flag moderation pass (rest of #1),
    payments (#3, #4), anonymization (#9), thorough security audit incl. an
    experienced human reviewer (#21). Also remove the dev-only "hard

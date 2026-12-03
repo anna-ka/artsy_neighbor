@@ -443,6 +443,19 @@ defmodule ArtsyNeighbor.SampleDataTest do
       end
     end
 
+    # .dockerignore leaves most of priv/static/images/ out of the
+    # deployed image (audit S-10); images/seed/ is the folder that
+    # ships for sample photos. A photo elsewhere exists on the Mac, so
+    # the test above passes, but adding sample data on Fly would fail.
+    test "every photo is under priv/static/images/seed/, which goes into the deployed image" do
+      for entry <- SampleData.all_artist_entries(), photo <- SampleData.photos_of(entry) do
+        relative_path = Path.join(entry.photo_dir, photo)
+
+        assert String.starts_with?(relative_path, "images/seed/"),
+               "#{relative_path} is not under images/seed/, so it isn't in the deployed image"
+      end
+    end
+
     test "every work's category is in categories.exs" do
       category_names =
         for category <- SampleData.load("categories"), do: category.name

@@ -28,6 +28,25 @@ docs/
 /priv/static/uploads/
 /priv/private_uploads/
 
+# Dev-only pictures and notes (audit S-10). Like .gitignore: only
+# images/site/ and images/seed/ ship (every sample-data photo must be
+# under seed/: sample_data_test.exs checks), plus the five category
+# pictures the sample categories point at
+# (priv/repo/sample_data/categories.exs), named one by one so nothing
+# else slips through. A plain line leaves something out; a "!" line
+# puts it back in. `fly deploy` sends the folder as it is on the Mac,
+# so a file git ignores still ships unless it is left out here.
+/priv/static/images/*
+!/priv/static/images/site/
+!/priv/static/images/seed/
+!/priv/static/images/cat-painting.jpg
+!/priv/static/images/cat-sculpture.jpg
+!/priv/static/images/cat-jewelry.jpg
+!/priv/static/images/cat-sewing.jpg
+!/priv/static/images/pottery-cat.jpg
+/priv/static/notes/
+/priv/table-definitions/
+
 # Ignore git, but keep git HEAD and refs to access current commit hash if needed:
 #
 # $ cat .git/HEAD | awk '{print ".git/"$2}' | xargs cat
@@ -56,3 +75,7 @@ erl_crash.dump
 /assets/node_modules/
 /priv/static/assets/
 /priv/static/cache_manifest.json
+
+# macOS Finder files (would otherwise be served, e.g. /images/site/.DS_Store).
+# Last, so it also applies inside the folders put back in above.
+**/.DS_Store
