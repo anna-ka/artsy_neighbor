@@ -187,9 +187,18 @@ doesn't cost real efficiency.
   the server builds from typed fields, like a pick-up event's body, only
   removes null characters: its parts already have limits.)
 - Rate limits: every limit is one line of the table `@limits` in
-  `lib/artsy_neighbor/rate_limit.ex` (change numbers only there).
-  Pages and the log-in controller call `RateLimit.check/2` before the
-  action; per-IP limits take the address from
+  `lib/artsy_neighbor/rate_limit.ex` (change numbers only there), and
+  what a refused person is told is `RateLimit.refusal_message/2` in
+  the same file. Pages and the log-in controller call
+  `RateLimit.check/2` before the action, which counts it (for typed
+  things, after the form's own checks pass, so a mistake doesn't
+  count); only where a success can't be faked cheaply is it
+  `check_without_counting/2`, then `record/2` once it worked
+  (registration, email change). A new conversation goes through
+  `Conversations.open_conversation_with_artist/2`, photos through
+  `PhotoUploads`, repeatable order changes through
+  `within_order_change_limit/2` in `ConversationLive.Show`.
+  `RateLimit.reset/2` lets someone in again (console). Per-IP limits take the address from
   `ArtsyNeighborWeb.Plugs.ClientIp` (`conn.assigns.client_ip`, or
   `ClientIp.from_session/1` in a LiveView's `mount`). Never log the
   email or IP of a refusal.

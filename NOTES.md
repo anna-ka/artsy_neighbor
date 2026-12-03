@@ -783,7 +783,10 @@ which is mechanical and done once, up front.
           work paused at the moment it's added gives the same result
           as one added a moment earlier, which is allowed). Left for
           later (closer to C-12): "Request to buy" pressed twice at
-          once can make two orders.
+          once can make two orders. (*2026-12-02:* C-12 itself, the
+          crash when a conversation is made twice at once, is fixed
+          for buyer–artist conversations, in S-6 commit 2; the two
+          orders remain.)
           NEXT: audit step 6 (S-5 to S-9, privacy leaks and missing
           limits, before testers).
    - *Audit step 6, S-5 to S-9 (started 2026-11-30).* Her decisions:
@@ -1086,6 +1089,47 @@ which is mechanical and done once, up front.
         request with a field missing or not text back to the log-in
         page instead of a 500 (was already so before S-6). The `&`
         shorthand in the login link replaced with `fn`.
+        *Commit 2 done 2026-12-02:* messages (20 / minute, 300 / day
+        per user, only messages sent count; a refused one stays in the
+        box), new conversations (20 / hour per buyer, through
+        `Conversations.open_conversation_with_artist/2`, used by the
+        artist page and the work page's "Send message" / "Request to
+        buy"; opening an existing one doesn't count; her decision:
+        adding a work to an existing open order has no limit), reports
+        (10 / hour, only reports sent count), photos (100 / hour per
+        account, counted in `PhotoUploads` when checking starts; over
+        the limit the photo gets "Try again" with how long to wait,
+        and the photos queued after it too, unchecked). The refusal
+        sentences moved into `RateLimit.refusal_message/2`, beside the
+        numbers (also those of commit 1). `find_or_create_conversation/2`
+        stays without a limit (tests, sample data). Tests in
+        `rate_limit_test.exs`, `rate_limits_test.exs`.
+        *From her /code-review (7 findings, all fixed in the same
+        commit):* the "message still in the box" notice is cleared
+        once a message goes through; a photo counts once, when its
+        check really starts (Try again after a problem on our side
+        doesn't count it again; `counted` / `over_limit` on the photo);
+        a photo over the limit gives a clock time ("from 3:45 PM")
+        rather than "in 12 minutes", which went stale, and the red box
+        says "Press Try again next to it at the time it says"; new:
+        **order changes** that post to the conversation and can be
+        repeated (pick-up scheduled or cancelled, works added, removed
+        or their number changed, in `ConversationLive.Show`) count
+        towards `:order_change`, 60 / hour per user (was pre-existing:
+        they could flood a conversation); messages, reports and new
+        conversations are counted **before** they're saved, but only
+        once they pass the form's own checks, so several sent at the
+        same moment from several pages can't slip past the limit
+        (was: counted after saving); "Request to buy" first checks
+        that the work can be ordered (`Orders.check_orderable/1`), so
+        a click that can't lead to an order leaves no empty
+        conversation; and audit **C-12** fixed for buyer–artist
+        conversations: `Conversation.changeset/2` declares the unique
+        index and `find_or_create_conversation/2` uses the
+        conversation made at the same moment instead of crashing
+        (`get_or_create_system_conversation/1` still returns the
+        error, as the audit noted). Added `RateLimit.reset/2` (console:
+        let someone in again; tests).
      5. *Added 2026-12-02 (developer's decision): right after S-6,*
         **update the dependencies with security advisories.** `mix
         deps.get` (while adding Hammer) reported:

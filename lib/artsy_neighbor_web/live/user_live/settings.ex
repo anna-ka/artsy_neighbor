@@ -212,11 +212,7 @@ defmodule ArtsyNeighborWeb.UserLive.Settings do
         end
 
       {:error, {:rate_limited, ms_left}} ->
-        error =
-          "You've asked for several confirmation emails in a short while. " <>
-            "Please try again #{RateLimit.try_again_text(ms_left)}."
-
-        {:noreply, put_flash(socket, :error, error)}
+        {:noreply, put_flash(socket, :error, RateLimit.refusal_message(:email_change, ms_left))}
     end
   end
 end

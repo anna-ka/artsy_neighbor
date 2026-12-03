@@ -5,7 +5,9 @@ defmodule ArtsyNeighborWeb.FlagLive.New do
   # not-yet-built feature.
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighbor.RateLimit
   alias ArtsyNeighbor.Reviews
+  alias ArtsyNeighbor.Reviews.Flag
   import ArtsyNeighborWeb.CustomComponents, only: [back: 1]
   import ArtsyNeighborWeb.Params, only: [parse_back_link: 1]
 
@@ -81,6 +83,11 @@ defmodule ArtsyNeighborWeb.FlagLive.New do
     {:noreply, assign(socket, :reason, Map.get(params, "reason", ""))}
   end
 
+  # Limited per reporter (RateLimit, :report). A report is counted
+  # before it's saved, so several sent at the same moment can't all
+  # slip past the limit; but only once it passes the form's checks
+  # (e.g. a reason of at least 20 characters), so a mistake doesn't
+  # count.
   def handle_event("submit", _params, socket) do
     current_user = socket.assigns.current_scope.user
 
@@ -91,6 +98,21 @@ defmodule ArtsyNeighborWeb.FlagLive.New do
       reporter_id: current_user.id
     }
 
+    if Flag.changeset(%Flag{}, attrs).valid? do
+      case RateLimit.check(:report, user: current_user.id) do
+        :ok ->
+          submit_report(socket, attrs)
+
+        {:error, {:rate_limited, ms_left}} ->
+          {:noreply, assign(socket, :error, RateLimit.refusal_message(:report, ms_left))}
+      end
+    else
+      # Not counted; saving it gives the form's error message.
+      submit_report(socket, attrs)
+    end
+  end
+
+  defp submit_report(socket, attrs) do
     case Reviews.create_flag(attrs) do
       {:ok, _flag} ->
         {:noreply,

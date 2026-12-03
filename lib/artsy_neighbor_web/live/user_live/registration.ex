@@ -110,11 +110,7 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
         register(socket, fields, ids)
 
       {:error, {:rate_limited, ms_left}} ->
-        error =
-          "Several accounts have been made from this internet connection in a short while. " <>
-            "Please try again #{RateLimit.try_again_text(ms_left)}."
-
-        refuse(socket, fields, error)
+        refuse(socket, fields, RateLimit.refusal_message(:registration, ms_left))
     end
   end
 

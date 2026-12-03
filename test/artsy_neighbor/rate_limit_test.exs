@@ -46,6 +46,53 @@ defmodule ArtsyNeighbor.RateLimitTest do
         assert is_integer(window_ms) and window_ms > 0
       end
     end
+
+    test "every action has a message for when it's refused, saying how long" do
+      for {action, _per, _how_many, _window_ms} <- RateLimit.limits() do
+        message = RateLimit.refusal_message(action, :timer.minutes(12))
+
+        # A photo's message stays on screen, so it gives a clock time.
+        how_long = if action == :photo, do: ~r/from \d{1,2}:\d{2} [AP]M/, else: ~r/in 12 minutes/
+        assert message =~ how_long, "#{action} doesn't say how long to wait"
+      end
+    end
+
+    test "clock_time_after/1 gives the local time, rounded up to the minute" do
+      text = RateLimit.clock_time_after(:timer.minutes(12))
+      assert text =~ ~r/^\d{1,2}:\d{2} [AP]M$/
+
+      timezone = Application.fetch_env!(:artsy_neighbor, :timezone)
+
+      expected_earliest =
+        DateTime.utc_now()
+        |> DateTime.add(12, :minute)
+        |> DateTime.shift_zone!(timezone)
+        |> Calendar.strftime("%-I:%M %p")
+
+      expected_latest =
+        DateTime.utc_now()
+        |> DateTime.add(13, :minute)
+        |> DateTime.shift_zone!(timezone)
+        |> Calendar.strftime("%-I:%M %p")
+
+      assert text in [expected_earliest, expected_latest]
+    end
+
+    test "two lines of one action (per minute, per day) are separate counters" do
+      user_id = unique_user_id()
+
+      per_minute =
+        Enum.find_value(RateLimit.limits(), fn {action, _per, how_many, window_ms} ->
+          if action == :message and window_ms == :timer.minutes(1), do: how_many
+        end)
+
+      attempts(:message, per_minute, fn -> [user: user_id] end)
+
+      # Refused by the per-minute counter (so less than a minute to
+      # wait), not by the per-day one, which is far from full.
+      assert {:error, {:rate_limited, ms_left}} = RateLimit.check(:message, user: user_id)
+      assert ms_left <= :timer.minutes(1)
+    end
   end
 
   describe "check/2" do

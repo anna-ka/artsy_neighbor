@@ -165,12 +165,7 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
          |> push_navigate(to: ~p"/users/log-in")}
 
       {:error, {:rate_limited, ms_left}} ->
-        error =
-          "You've asked for several log-in emails in a short while. " <>
-            "Please look for the ones already sent (also in your spam folder), " <>
-            "or try again #{RateLimit.try_again_text(ms_left)}."
-
-        {:noreply, put_flash(socket, :error, error)}
+        {:noreply, put_flash(socket, :error, RateLimit.refusal_message(:login_link, ms_left))}
     end
   end
 

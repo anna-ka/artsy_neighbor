@@ -36,11 +36,20 @@ defmodule ArtsyNeighbor.Conversations.Conversation do
     timestamps(type: :utc_datetime)
   end
 
-  @doc "Changeset for a standard buyer ↔ vendor order conversation."
+  @doc """
+  Changeset for a standard buyer ↔ vendor order conversation. The
+  unique DB index allows one conversation per buyer and artist; a
+  second insert gives an error on the changeset instead of a crash
+  (`Conversations.find_or_create_conversation/2` then uses the one
+  already there).
+  """
   def changeset(conversation, attrs) do
     conversation
     |> cast(attrs, [:buyer_id, :artist_id])
     |> validate_required([:buyer_id, :artist_id])
+    |> unique_constraint([:buyer_id, :artist_id],
+      name: :conversations_buyer_id_artist_id_index
+    )
   end
 
   @doc """

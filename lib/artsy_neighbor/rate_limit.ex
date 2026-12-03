@@ -2,7 +2,8 @@ defmodule ArtsyNeighbor.RateLimit do
   @moduledoc """
   How often people may do the things that cost the site something or
   could bother others: trying passwords, asking for emails, signing
-  up (and, later, sending messages, reporting, adding photos).
+  up, sending messages, starting conversations, reporting, adding
+  photos.
 
   **All the limits are in `@limits` below.** To change one, change its
   number there; nothing else needs to change. Each line is one counter:
@@ -56,7 +57,10 @@ defmodule ArtsyNeighbor.RateLimit do
         {:error, {:rate_limited, ms_left}} -> ...tell them to wait...
       end
 
-  `try_again_text/1` turns `ms_left` into words ("in 12 minutes").
+  `refusal_message/2` gives the sentence the person sees ("... Please
+  try again in 12 minutes.", or for a photo a clock time); the
+  sentences are here too, below the limits, so all of it is in one
+  place.
   """
 
   require Logger
@@ -65,6 +69,7 @@ defmodule ArtsyNeighbor.RateLimit do
 
   @minute 60 * 1000
   @hour 60 * @minute
+  @day 24 * @hour
 
   # {action, counted per, how many, in how long}
   @limits [
@@ -93,7 +98,37 @@ defmodule ArtsyNeighbor.RateLimit do
 
     # New accounts (UserLive.Registration). Counts accounts actually
     # made, not tries with a mistake in the form.
-    {:registration, :ip, 5, @hour}
+    {:registration, :ip, 5, @hour},
+
+    # Messages in a conversation (ConversationLive.Show), buyers and
+    # vendors alike; counted once the message passes the form's checks
+    # (an empty one doesn't count). Per minute: someone
+    # pasting the same text again and again. Per day: a steady stream.
+    {:message, :user, 20, @minute},
+    {:message, :user, 300, @day},
+
+    # Starting a conversation with an artist (artist page, work page:
+    # "Send message", "Request to buy"; through
+    # Conversations.open_conversation_with_artist/2). Opening one that
+    # already exists doesn't count.
+    {:new_conversation, :user, 20, @hour},
+
+    # Order changes that post to the conversation and can be repeated
+    # (ConversationLive.Show: a pick-up scheduled or cancelled, works
+    # added, removed or their number changed), so nobody can flood the
+    # other's conversation with them. Not "Request to buy" on a work's
+    # page adding to an open order (decided: only the buyer's own order).
+    {:order_change, :user, 60, @hour},
+
+    # Reports of a person, work or review (FlagLive.New); counted once
+    # the report passes the form's checks.
+    {:report, :user, 10, @hour},
+
+    # Photos checked when they're picked (PhotoUploads), per account.
+    # Checking is what costs (time, memory, one of two slots), and it
+    # happens whether or not the photo is saved, so each check counts.
+    # An artist setting up a store adds maybe 20-50 in an evening.
+    {:photo, :user, 100, @hour}
   ]
 
   @doc """
@@ -147,6 +182,84 @@ defmodule ArtsyNeighbor.RateLimit do
     end)
 
     :ok
+  end
+
+  @doc """
+  Empties `action`'s counters for these ids, as if their time windows
+  had ended: lets that person (or address, or IP) in again at once.
+  For the console (e.g. someone locked out by mistake) and for tests.
+  """
+  def reset(action, ids) do
+    action
+    |> limits_for()
+    |> Enum.each(fn {_action, _per, _how_many, window_ms} = line ->
+      Counter.set(counter_key(line, ids), window_ms, 0)
+    end)
+
+    :ok
+  end
+
+  @doc """
+  What the person is told when `action` is refused, with how long to
+  wait (`ms_left` from `check/2`).
+  """
+  def refusal_message(action, ms_left) do
+    wait = try_again_text(ms_left)
+
+    case action do
+      :password_login ->
+        "You've tried to log in many times in a short while. Please try again #{wait}."
+
+      :login_link ->
+        "You've asked for several log-in emails in a short while. " <>
+          "Please look for the ones already sent (also in your spam folder), " <>
+          "or try again #{wait}."
+
+      :email_change ->
+        "You've asked for several confirmation emails in a short while. " <>
+          "Please try again #{wait}."
+
+      :registration ->
+        "Several accounts have been made from this internet connection in a short while. " <>
+          "Please try again #{wait}."
+
+      :message ->
+        "You've sent a lot of messages in a short while. Your message is still in the box: " <>
+          "please try sending it again #{wait}."
+
+      :new_conversation ->
+        "You've started a lot of new conversations in a short while. " <>
+          "Please try again #{wait}."
+
+      :order_change ->
+        "You've changed orders many times in a short while. Please try again #{wait}."
+
+      :report ->
+        "You've sent several reports in a short while. Please try again #{wait}. " <>
+          "If something is urgent, please contact us."
+
+      # The photo keeps this message on screen, so it gives a clock
+      # time rather than "in 12 minutes", which would go stale.
+      :photo ->
+        "You've added a lot of photos in a short time, so this one wasn't checked. " <>
+          "You can add more from #{clock_time_after(ms_left)}: please press Try again then."
+    end
+  end
+
+  @doc """
+  The local time (the site's time zone) `ms_left` from now, rounded up
+  to the minute, e.g. "3:45 PM".
+  """
+  def clock_time_after(ms_left) do
+    timezone = Application.fetch_env!(:artsy_neighbor, :timezone)
+    then_ms = System.system_time(:millisecond) + ms_left
+    # Rounded up, so it's never a minute too early.
+    whole_minute_ms = div(then_ms + @minute - 1, @minute) * @minute
+
+    whole_minute_ms
+    |> DateTime.from_unix!(:millisecond)
+    |> DateTime.shift_zone!(timezone)
+    |> Calendar.strftime("%-I:%M %p")
   end
 
   @doc """

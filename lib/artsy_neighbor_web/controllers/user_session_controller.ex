@@ -43,12 +43,8 @@ defmodule ArtsyNeighborWeb.UserSessionController do
         log_in_with_password(conn, user_params, info)
 
       {:error, {:rate_limited, ms_left}} ->
-        message =
-          "You've tried to log in many times in a short while. " <>
-            "Please try again #{RateLimit.try_again_text(ms_left)}."
-
         conn
-        |> put_flash(:error, message)
+        |> put_flash(:error, RateLimit.refusal_message(:password_login, ms_left))
         |> put_flash(:email, String.slice(email, 0, 160))
         |> redirect(to: ~p"/users/log-in")
     end

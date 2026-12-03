@@ -327,6 +327,8 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
 
       assert html =~ "Sorry, this work is no longer for sale."
       assert ArtsyNeighbor.Orders.list_orders_for_buyer(buyer.id) == []
+      # Nor is an empty conversation left behind (audit S-6 review).
+      refute conversation_between(buyer, product.artist_id)
     end
 
     test "Request to buy is refused for a work whose artist profile no user owns",
@@ -340,6 +342,7 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
 
       assert html =~ "Sorry, this artist can&#39;t take orders on the site yet."
       assert ArtsyNeighbor.Orders.list_orders_for_buyer(buyer.id) == []
+      refute conversation_between(buyer, artist.id)
     end
 
     test "the Back link shows only when the page was opened with one", %{conn: conn} do
@@ -466,5 +469,13 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
   # in the page but hidden).
   defp photo_shown?(view, path) do
     has_element?(view, ~s|.work-frame img[src="#{path}"]:not([hidden])|)
+  end
+
+  # The buyer's conversation with the artist, or nil.
+  defp conversation_between(buyer, artist_id) do
+    ArtsyNeighbor.Repo.get_by(ArtsyNeighbor.Conversations.Conversation,
+      buyer_id: buyer.id,
+      artist_id: artist_id
+    )
   end
 end

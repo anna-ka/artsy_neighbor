@@ -34,6 +34,23 @@ defmodule ArtsyNeighbor.ConversationsTest do
   # ---------------------------------------------------------------------------
 
   describe "find_or_create_conversation/2" do
+    # Audit C-12: two requests at the same moment can both find no
+    # conversation and both insert. The second insert must give an error
+    # on the changeset (find_or_create_conversation/2 then uses the
+    # conversation already there), not crash. Two requests at once can't
+    # be made in a test, so this tries the second insert directly.
+    test "a second conversation for the same buyer and artist is an error, not a crash" do
+      {buyer, artist} = setup_buyer_and_artist()
+      {:ok, _first} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+
+      assert {:error, changeset} =
+               %Conversation{}
+               |> Conversation.changeset(%{buyer_id: buyer.id, artist_id: artist.id})
+               |> Repo.insert()
+
+      assert changeset.errors[:buyer_id]
+    end
+
     test "creates a new conversation when none exists" do
       {buyer, artist} = setup_buyer_and_artist()
 

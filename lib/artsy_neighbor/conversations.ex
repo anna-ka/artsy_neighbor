@@ -13,6 +13,7 @@ defmodule ArtsyNeighbor.Conversations do
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Conversations.Conversation
   alias ArtsyNeighbor.Conversations.ConversationEvent
+  alias ArtsyNeighbor.RateLimit
 
   @doc """
   Subscribes to scoped notifications about any conversation changes.
@@ -103,7 +104,12 @@ defmodule ArtsyNeighbor.Conversations do
   end
 
   @doc """
-    Finds an existing conversation between a buyer and artist, or creates one if it doesn't exist.
+  Finds an existing conversation between a buyer and artist, or creates
+  one if it doesn't exist.
+
+  Two requests at the same moment (a double click, two tabs) can both
+  find none; the database lets only one insert through, and the other
+  then uses the conversation just made instead of failing (audit C-12).
   """
   def find_or_create_conversation(buyer_id, artist_id) do
     case Repo.get_by(Conversation, buyer_id: buyer_id, artist_id: artist_id) do
@@ -116,12 +122,50 @@ defmodule ArtsyNeighbor.Conversations do
             broadcast_to_user(artist.user_id, {:new_conversation, conversation})
             {:ok, conversation}
 
-          error ->
-            error
+          {:error, changeset} ->
+            made_meanwhile_or_error(changeset, buyer_id, artist_id)
         end
 
       conversation ->
         {:ok, conversation}
+    end
+  end
+
+  # The insert failed. If it was because the same conversation was made
+  # at that moment by another request, use that one.
+  defp made_meanwhile_or_error(changeset, buyer_id, artist_id) do
+    case Repo.get_by(Conversation, buyer_id: buyer_id, artist_id: artist_id) do
+      %Conversation{} = conversation -> {:ok, conversation}
+      nil -> {:error, changeset}
+    end
+  end
+
+  @doc """
+  For the pages where a buyer opens a conversation with an artist
+  (artist page, work page): finds their conversation, or starts one.
+  Starting one counts towards the buyer's limit of new conversations
+  (`ArtsyNeighbor.RateLimit`, `:new_conversation`); opening one that
+  exists doesn't.
+
+  It counts before making the conversation, so several started at the
+  same moment (from several pages) can't all slip past the limit. (Two
+  clicks at the very same moment for the same artist both count, for
+  one conversation: rare, and harmless.)
+
+  Returns `{:ok, conversation}`, `{:error, {:rate_limited, ms_left}}`
+  or `{:error, changeset}`. (Tests and sample data use
+  `find_or_create_conversation/2`, which has no limit.)
+  """
+  def open_conversation_with_artist(buyer_id, artist_id) do
+    case Repo.get_by(Conversation, buyer_id: buyer_id, artist_id: artist_id) do
+      %Conversation{} = conversation ->
+        {:ok, conversation}
+
+      nil ->
+        case RateLimit.check(:new_conversation, user: buyer_id) do
+          :ok -> find_or_create_conversation(buyer_id, artist_id)
+          {:error, {:rate_limited, _ms_left}} = refused -> refused
+        end
     end
   end
 

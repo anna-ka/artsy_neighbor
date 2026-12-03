@@ -24,6 +24,7 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
   alias ArtsyNeighbor.Conversations
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Orders.OrderItem
+  alias ArtsyNeighbor.RateLimit
   alias ArtsyNeighbor.Reviews
   alias ArtsyNeighborWeb.Params
 
@@ -161,12 +162,23 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
   end
 
   # "Send message": finds or creates a conversation between the current
-  # user (buyer) and the artist (seller), then opens it.
+  # user (buyer) and the artist (seller), then opens it. A new one
+  # counts towards the buyer's limit (RateLimit, :new_conversation).
   def handle_event("message_artist", _params, socket) do
     artist_id = socket.assigns.product.artist_id
     buyer_id = socket.assigns.current_scope.user.id
-    {:ok, conversation} = Conversations.find_or_create_conversation(buyer_id, artist_id)
-    {:noreply, push_navigate(socket, to: ~p"/messages/#{conversation.id}")}
+
+    case Conversations.open_conversation_with_artist(buyer_id, artist_id) do
+      {:ok, conversation} ->
+        {:noreply, push_navigate(socket, to: ~p"/messages/#{conversation.id}")}
+
+      {:error, {:rate_limited, ms_left}} ->
+        {:noreply,
+         put_flash(socket, :error, RateLimit.refusal_message(:new_conversation, ms_left))}
+
+      {:error, _changeset} ->
+        {:noreply, put_flash(socket, :error, "Something went wrong. Please try again.")}
+    end
   end
 
   # "Request to buy": adds the work to the buyer's open order with this
@@ -176,13 +188,31 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
   # ({:error, :unique_work}), a work the order already holds
   # OrderItem.max_quantity/0 of ({:error, :quantity_limit}), and a new
   # order with an artist profile no user owns ({:error, :no_owner}).
+  #
+  # First it checks that the work can be ordered at all
+  # (Orders.check_orderable/1), then opens the conversation: a new one
+  # counts towards the buyer's limit (RateLimit, :new_conversation), and
+  # nothing is ordered when that's refused. So a click that can't lead
+  # to an order leaves no empty conversation and uses up nothing.
   def handle_event("request_to_buy", _params, socket) do
     product = socket.assigns.product
     scope = socket.assigns.current_scope
 
-    {:ok, conversation} =
-      Conversations.find_or_create_conversation(scope.user.id, product.artist_id)
+    with :ok <- Orders.check_orderable(product),
+         {:ok, conversation} <-
+           Conversations.open_conversation_with_artist(scope.user.id, product.artist_id) do
+      request_to_buy(socket, scope, conversation, product)
+    else
+      {:error, {:rate_limited, ms_left}} ->
+        {:noreply,
+         put_flash(socket, :error, RateLimit.refusal_message(:new_conversation, ms_left))}
 
+      {:error, reason} ->
+        order_refused(socket, reason)
+    end
+  end
+
+  defp request_to_buy(socket, scope, conversation, product) do
     result =
       case Orders.get_open_order_for_conversation(conversation.id) do
         nil ->
@@ -196,18 +226,26 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
       {:ok, _} ->
         {:noreply, push_navigate(socket, to: ~p"/messages/#{conversation.id}")}
 
-      {:error, :unique_work} ->
+      {:error, reason} ->
+        order_refused(socket, reason)
+    end
+  end
+
+  # What the buyer is told when the work can't be ordered.
+  defp order_refused(socket, reason) do
+    case reason do
+      :unique_work ->
         {:noreply,
          put_flash(socket, :error, "This is a unique work and it is already in your order.")}
 
-      {:error, :not_available} ->
+      :not_available ->
         {:noreply, put_flash(socket, :error, "Sorry, this work is no longer for sale.")}
 
-      {:error, :no_owner} ->
+      :no_owner ->
         {:noreply,
          put_flash(socket, :error, "Sorry, this artist can't take orders on the site yet.")}
 
-      {:error, :quantity_limit} ->
+      :quantity_limit ->
         {:noreply,
          put_flash(
            socket,
@@ -215,7 +253,7 @@ defmodule ArtsyNeighborWeb.ProductLive.Show do
            "Your order already holds #{OrderItem.max_quantity()} of this work, the most one order can."
          )}
 
-      {:error, _} ->
+      _other ->
         {:noreply, put_flash(socket, :error, "Something went wrong. Please try again.")}
     end
   end

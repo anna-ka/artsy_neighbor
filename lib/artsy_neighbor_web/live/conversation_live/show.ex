@@ -13,6 +13,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   alias ArtsyNeighbor.Products.Product
   alias ArtsyNeighbor.Reviews
   alias ArtsyNeighbor.Artists
+  alias ArtsyNeighbor.RateLimit
 
   import ArtsyNeighborWeb.CustomComponents, only: [button_artsy: 1]
   import ArtsyNeighborWeb.Params, only: [parse_id: 1, parse_text: 1, form_fields: 1]
@@ -633,38 +634,27 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
     {:noreply, assign(socket, :form, to_form(changeset))}
   end
 
+  #
+  # Limited per sender (RateLimit, :message). A message is counted
+  # before it's saved, so several sent at the same moment (from several
+  # pages) can't all slip past the limit; but only once it passes the
+  # form's checks, so an empty one doesn't count. A refused message stays
+  # in the box (the box is only emptied after a message is sent).
   def handle_event("post_msg", %{"conversation_event" => %{"body" => body}}, socket)
       when is_binary(body) do
-    conversation = socket.assigns.conversation
     sender = socket.assigns.current_scope.user
 
-    actor_type = socket.assigns.current_role
+    if message_body_ok?(body) do
+      case RateLimit.check(:message, user: sender.id) do
+        :ok ->
+          send_message(socket, sender, body)
 
-    case Conversations.create_message_event(
-           conversation,
-           sender.id,
-           actor_type,
-           body
-         ) do
-      {:ok, _event} ->
-        msg_changeset =
-          ConversationEvent.message_changeset(%ConversationEvent{event_type: :message}, %{})
-
-        {:noreply,
-         socket
-         |> assign(:form, to_form(msg_changeset))
-         |> update(:message_key, fn key -> key + 1 end)}
-
-      # The profile was removed while this page was open.
-      {:error, :artist_removed} ->
-        {:noreply,
-         socket
-         |> assign(:removed_vendor, true)
-         |> assign(:can_report_buyer, false)
-         |> put_flash(:error, removed_vendor_message())}
-
-      {:error, changeset} ->
-        {:noreply, assign(socket, :form, to_form(changeset))}
+        {:error, {:rate_limited, ms_left}} ->
+          {:noreply, put_flash(socket, :error, RateLimit.refusal_message(:message, ms_left))}
+      end
+    else
+      # Not counted; saving it gives the form's error message.
+      send_message(socket, sender, body)
     end
   end
 
@@ -725,27 +715,31 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   # schedule_pickup_order_id assign only says which order's form is
   # showing.)
   def handle_event("submit_schedule", %{"schedule" => params}, socket) when is_map(params) do
-    params = form_fields(params)
+    within_order_change_limit(socket, fn ->
+      params = form_fields(params)
 
-    with true <- vendor?(socket),
-         %Order{status: :confirmed} = order <-
-           open_order_from_event(socket, params["order_id"]) do
-      schedule_pickup_from_form(socket, order, params)
-    else
-      _ -> {:noreply, put_flash(socket, :error, "Could not send schedule. Please try again.")}
-    end
+      with true <- vendor?(socket),
+           %Order{status: :confirmed} = order <-
+             open_order_from_event(socket, params["order_id"]) do
+        schedule_pickup_from_form(socket, order, params)
+      else
+        _ -> {:noreply, put_flash(socket, :error, "Could not send schedule. Please try again.")}
+      end
+    end)
   end
 
   def handle_event("remove_order_item", %{"order-id" => order_id, "item-id" => item_id}, socket) do
-    scope = socket.assigns.current_scope
+    within_order_change_limit(socket, fn ->
+      scope = socket.assigns.current_scope
 
-    with %Order{} = order <- open_order_from_event(socket, order_id),
-         parsed_item_id when is_integer(parsed_item_id) <- parse_id(item_id),
-         {:ok, _} <- Orders.remove_order_item(scope, order, parsed_item_id) do
-      {:noreply, reload_open_orders(socket)}
-    else
-      _ -> {:noreply, put_flash(socket, :error, "Could not remove item.")}
-    end
+      with %Order{} = order <- open_order_from_event(socket, order_id),
+           parsed_item_id when is_integer(parsed_item_id) <- parse_id(item_id),
+           {:ok, _} <- Orders.remove_order_item(scope, order, parsed_item_id) do
+        {:noreply, reload_open_orders(socket)}
+      else
+        _ -> {:noreply, put_flash(socket, :error, "Could not remove item.")}
+      end
+    end)
   end
 
   def handle_event(
@@ -753,25 +747,28 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
         %{"order-id" => order_id, "item-id" => item_id},
         socket
       ) do
-    scope = socket.assigns.current_scope
+    within_order_change_limit(socket, fn ->
+      scope = socket.assigns.current_scope
 
-    with %Order{} = order <- open_order_from_event(socket, order_id),
-         parsed_item_id when is_integer(parsed_item_id) <- parse_id(item_id),
-         {:ok, _} <- Orders.increment_order_item(scope, order, parsed_item_id) do
-      {:noreply, reload_open_orders(socket)}
-    else
-      {:error, :unique_work} ->
-        {:noreply, put_flash(socket, :error, "This is a one-of-a-kind work: there is only one.")}
+      with %Order{} = order <- open_order_from_event(socket, order_id),
+           parsed_item_id when is_integer(parsed_item_id) <- parse_id(item_id),
+           {:ok, _} <- Orders.increment_order_item(scope, order, parsed_item_id) do
+        {:noreply, reload_open_orders(socket)}
+      else
+        {:error, :unique_work} ->
+          {:noreply,
+           put_flash(socket, :error, "This is a one-of-a-kind work: there is only one.")}
 
-      {:error, :not_available} ->
-        {:noreply, put_flash(socket, :error, "This work is no longer for sale.")}
+        {:error, :not_available} ->
+          {:noreply, put_flash(socket, :error, "This work is no longer for sale.")}
 
-      {:error, :quantity_limit} ->
-        {:noreply, put_flash(socket, :error, quantity_limit_message())}
+        {:error, :quantity_limit} ->
+          {:noreply, put_flash(socket, :error, quantity_limit_message())}
 
-      _ ->
-        {:noreply, put_flash(socket, :error, "Could not update quantity.")}
-    end
+        _ ->
+          {:noreply, put_flash(socket, :error, "Could not update quantity.")}
+      end
+    end)
   end
 
   def handle_event("confirm_order", %{"id" => id}, socket) do
@@ -802,14 +799,16 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
   end
 
   def handle_event("cancel_pickup", %{"id" => id}, socket) do
-    scope = socket.assigns.current_scope
+    within_order_change_limit(socket, fn ->
+      scope = socket.assigns.current_scope
 
-    with %Order{} = order <- open_order_from_event(socket, id),
-         {:ok, _} <- Orders.cancel_pickup(scope, order) do
-      {:noreply, reload_open_orders(socket)}
-    else
-      _ -> {:noreply, put_flash(socket, :error, "Could not cancel pick-up.")}
-    end
+      with %Order{} = order <- open_order_from_event(socket, id),
+           {:ok, _} <- Orders.cancel_pickup(scope, order) do
+        {:noreply, reload_open_orders(socket)}
+      else
+        _ -> {:noreply, put_flash(socket, :error, "Could not cancel pick-up.")}
+      end
+    end)
   end
 
   def handle_event("cancel_order", %{"id" => id}, socket) do
@@ -854,27 +853,29 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
         %{"order-id" => order_id, "product-id" => product_id},
         socket
       ) do
-    scope = socket.assigns.current_scope
+    within_order_change_limit(socket, fn ->
+      scope = socket.assigns.current_scope
 
-    with true <- vendor?(socket),
-         %Order{} = order <- open_order_from_event(socket, order_id),
-         %Product{} = product <- product_from_event(product_id),
-         true <- product.artist_id == order.artist_id,
-         {:ok, _} <- Orders.add_item_to_order(scope, order, product) do
-      {:noreply,
-       socket
-       |> assign(:add_item_order_id, nil)
-       |> reload_open_orders()}
-    else
-      {:error, :not_available} ->
-        {:noreply, put_flash(socket, :error, "That work isn't for sale, so it can't be added.")}
+      with true <- vendor?(socket),
+           %Order{} = order <- open_order_from_event(socket, order_id),
+           %Product{} = product <- product_from_event(product_id),
+           true <- product.artist_id == order.artist_id,
+           {:ok, _} <- Orders.add_item_to_order(scope, order, product) do
+        {:noreply,
+         socket
+         |> assign(:add_item_order_id, nil)
+         |> reload_open_orders()}
+      else
+        {:error, :not_available} ->
+          {:noreply, put_flash(socket, :error, "That work isn't for sale, so it can't be added.")}
 
-      {:error, :quantity_limit} ->
-        {:noreply, put_flash(socket, :error, quantity_limit_message())}
+        {:error, :quantity_limit} ->
+          {:noreply, put_flash(socket, :error, quantity_limit_message())}
 
-      _ ->
-        {:noreply, put_flash(socket, :error, "Could not add item.")}
-    end
+        _ ->
+          {:noreply, put_flash(socket, :error, "Could not add item.")}
+      end
+    end)
   end
 
   # Catch-all, so it must stay the last handle_event clause. It gets any
@@ -1200,6 +1201,69 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
       order.pickup_instructions not in [nil, ""] -> order.pickup_instructions
       artist -> get_in(artist.delivery_info || %{}, ["pickup"]) || ""
       true -> ""
+    end
+  end
+
+  # Whether the text passes the message's own checks (not empty, not
+  # too long), so that saving it can only fail for reasons that aren't
+  # the sender's (e.g. the artist's profile removed meanwhile).
+  defp message_body_ok?(body) do
+    changeset =
+      ConversationEvent.message_changeset(%ConversationEvent{}, %{
+        body: body,
+        actor_type: :buyer,
+        conversation_id: 0
+      })
+
+    changeset.valid?
+  end
+
+  defp send_message(socket, sender, body) do
+    case Conversations.create_message_event(
+           socket.assigns.conversation,
+           sender.id,
+           socket.assigns.current_role,
+           body
+         ) do
+      {:ok, _event} ->
+        msg_changeset =
+          ConversationEvent.message_changeset(%ConversationEvent{event_type: :message}, %{})
+
+        # A notice from an earlier refused message ("your message is
+        # still in the box") would be wrong now.
+        {:noreply,
+         socket
+         |> clear_flash(:error)
+         |> assign(:form, to_form(msg_changeset))
+         |> update(:message_key, fn key -> key + 1 end)}
+
+      # The profile was removed while this page was open.
+      {:error, :artist_removed} ->
+        {:noreply,
+         socket
+         |> assign(:removed_vendor, true)
+         |> assign(:can_report_buyer, false)
+         |> put_flash(:error, removed_vendor_message())}
+
+      {:error, changeset} ->
+        {:noreply, assign(socket, :form, to_form(changeset))}
+    end
+  end
+
+  # Order changes that post to the conversation and can be repeated over
+  # and over (a pick-up scheduled or cancelled, works added, removed or
+  # their number changed) count towards the user's limit (RateLimit,
+  # :order_change), so nobody can flood the other's conversation with
+  # them. Runs `change` (a function giving the handler's reply) only
+  # within the limit. Confirming or cancelling an order can happen only
+  # once each, so they aren't counted.
+  defp within_order_change_limit(socket, change) do
+    case RateLimit.check(:order_change, user: socket.assigns.current_scope.user.id) do
+      :ok ->
+        change.()
+
+      {:error, {:rate_limited, ms_left}} ->
+        {:noreply, put_flash(socket, :error, RateLimit.refusal_message(:order_change, ms_left))}
     end
   end
 end

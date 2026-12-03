@@ -59,8 +59,12 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
     * `:photo_prep` — `%{entry_ref => photo}`, one per uploaded photo,
       where `photo` is `%{name: file name, upload_path: its uploaded file,
       big: big photo?, pictures: :one | :moving_image | :several_pages,
-      status: status}` (`big` and `pictures` are known once checking has
-      started, false until then), and `status` is `:queued` (waiting for this
+      status: status, counted: counted?, over_limit: over_limit?}` (`big`
+      and `pictures` are known once checking has started, false until
+      then; `counted` once the photo has counted towards the account's
+      photo limit, so trying it again doesn't count it twice;
+      `over_limit` while that limit stops it from being checked), and
+      `status` is `:queued` (waiting for this
       page's turn), `:checking`, `{:ready, prepared}`, `{:refused,
       message}` (the photo can't be used), `{:failed, message}` (a
       problem on our side; can be tried again), `:stored` (stored by a
@@ -123,6 +127,7 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
 
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.Images.PreparedFolders
+  alias ArtsyNeighbor.RateLimit
   alias ArtsyNeighbor.Storage
 
   # Everything is converted to WebP on our side, so the uploaded format
@@ -297,7 +302,9 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
       upload_path: path,
       big: false,
       pictures: :one,
-      status: :queued
+      status: :queued,
+      counted: false,
+      over_limit: false
     }
 
     assign(socket, :photo_prep, Map.put(socket.assigns.photo_prep, entry.ref, photo))
@@ -351,36 +358,89 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
     end
   end
 
+  # Each photo counts once towards the account's limit (RateLimit,
+  # :photo), when its check really starts: checking is the costly part,
+  # and happens whether or not the photo is saved. Trying a photo again
+  # (after a problem on our side) doesn't count it again.
   defp start_checking(socket, name, ref) do
     case page_folder(socket) do
       {:ok, socket, page_folder} ->
-        photo = socket.assigns.photo_prep[ref]
-        work_dir = Path.join(page_folder, Ecto.UUID.generate())
-        wait_ms = prepare_wait_ms()
-        page = self()
-
-        # Called by prepare_upload/4 in the background task as soon as
-        # it has read the photo's header, before the photo waits for its
-        # turn: tells this page whether it's big, and how many pictures it holds
-        # (handle_photo_header/2).
-        on_header = fn header_info -> send(page, {:photo_header, ref, header_info}) end
-
-        socket
-        |> put_status(ref, :checking)
-        |> put_work_dir(ref, work_dir)
-        |> assign(:photo_checking, ref)
-        |> start_async({:check_photo, name, ref}, fn ->
-          Images.prepare_upload(photo.upload_path, photo.name, work_dir,
-            wait_ms: wait_ms,
-            on_header: on_header
-          )
-        end)
+        case count_photo(socket, ref) do
+          {:ok, socket} -> start_check_task(socket, name, ref, page_folder)
+          {:over_limit, ms_left} -> refuse_over_limit(socket, name, ref, ms_left)
+        end
 
       {:error, socket} ->
         socket
         |> put_status(ref, {:failed, @msg_save_failed})
         |> check_next_photo(name)
     end
+  end
+
+  defp count_photo(socket, ref) do
+    photo = socket.assigns.photo_prep[ref]
+
+    if photo.counted do
+      {:ok, socket}
+    else
+      case RateLimit.check(:photo, user: socket.assigns.current_scope.user.id) do
+        :ok -> {:ok, put_photo_fields(socket, ref, counted: true, over_limit: false)}
+        {:error, {:rate_limited, ms_left}} -> {:over_limit, ms_left}
+      end
+    end
+  end
+
+  # Over the limit: the photo isn't checked. It gets a "Try again" (the
+  # status of a problem on our side) with the time from which it can
+  # be tried, and so do the photos queued after it, without being
+  # checked (as when the site is busy, see fail_waiting_photos/2).
+  # `over_limit` gives them their own advice in the red box
+  # (failure_kind/3).
+  defp refuse_over_limit(socket, name, ref, ms_left) do
+    status = {:failed, RateLimit.refusal_message(:photo, ms_left)}
+
+    queued_refs =
+      for {queued_ref, %{status: :queued}} <- socket.assigns.photo_prep, do: queued_ref
+
+    Enum.reduce([ref | queued_refs], socket, fn photo_ref, socket ->
+      socket
+      |> put_status(photo_ref, status)
+      |> put_photo_fields(photo_ref, over_limit: true)
+    end)
+    |> check_next_photo(name)
+  end
+
+  defp start_check_task(socket, name, ref, page_folder) do
+    photo = socket.assigns.photo_prep[ref]
+    work_dir = Path.join(page_folder, Ecto.UUID.generate())
+    wait_ms = prepare_wait_ms()
+    page = self()
+
+    # Called by prepare_upload/4 in the background task as soon as
+    # it has read the photo's header, before the photo waits for its
+    # turn: tells this page whether it's big, and how many pictures it holds
+    # (handle_photo_header/2).
+    on_header = fn header_info -> send(page, {:photo_header, ref, header_info}) end
+
+    socket
+    |> put_status(ref, :checking)
+    |> put_work_dir(ref, work_dir)
+    |> assign(:photo_checking, ref)
+    |> start_async({:check_photo, name, ref}, fn ->
+      Images.prepare_upload(photo.upload_path, photo.name, work_dir,
+        wait_ms: wait_ms,
+        on_header: on_header
+      )
+    end)
+  end
+
+  defp put_photo_fields(socket, ref, fields) do
+    photo_prep =
+      Map.update!(socket.assigns.photo_prep, ref, fn photo ->
+        Map.merge(photo, Map.new(fields))
+      end)
+
+    assign(socket, :photo_prep, photo_prep)
   end
 
   # This page's temporary folder, made the first time it's needed.
@@ -816,7 +876,8 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
     failures =
       for photo <- photos, results_by_ref[photo.ref] != :stored do
         {kind, message} = results_by_ref[photo.ref]
-        {photo.client_name, failure_kind(kind, message), message}
+        prep = socket.assigns.photo_prep[photo.ref]
+        {photo.client_name, failure_kind(kind, message, prep), message}
       end
 
     # Photos picked while the others were being saved weren't part of
@@ -852,9 +913,12 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
 
   # A photo refused for lack of room (another save took the last
   # places) gets its own kind, :no_room, for what_to_do/2: picking
-  # another photo wouldn't help there.
-  defp failure_kind(:refused, @msg_no_room), do: :no_room
-  defp failure_kind(kind, _message), do: kind
+  # another photo wouldn't help there. So does one not checked because
+  # of the photo limit, :over_limit: trying again only helps from the
+  # time its message gives. `photo` is its entry in :photo_prep.
+  defp failure_kind(:failed, _message, %{over_limit: true}), do: :over_limit
+  defp failure_kind(:refused, @msg_no_room, _photo), do: :no_room
+  defp failure_kind(kind, _message, _photo), do: kind
 
   # What a photo counts as when the storing task died (see
   # finish_processing/3): `photo` is its entry in :photo_prep.
@@ -914,6 +978,9 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
         "Remove it with ✕. To add it instead of a saved photo, remove that " <>
           "photo above first, then pick this one again."
 
+      :over_limit in kinds ->
+        "Press Try again next to it at the time it says."
+
       true ->
         "Press Try again next to it, or save again."
     end
@@ -927,6 +994,9 @@ defmodule ArtsyNeighborWeb.PhotoUploads do
       :no_room in kinds ->
         "Remove the ones without room with ✕. To add them instead of saved " <>
           "photos, remove those above first, then pick them again."
+
+      :over_limit in kinds ->
+        "Press Try again next to them at the time they say."
 
       true ->
         "Press Try again next to them, or save again."

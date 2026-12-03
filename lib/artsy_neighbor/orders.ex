@@ -13,6 +13,7 @@ defmodule ArtsyNeighbor.Orders do
   alias ArtsyNeighbor.Accounts.User
   alias ArtsyNeighbor.Artists.Artist
   alias ArtsyNeighbor.Products
+  alias ArtsyNeighbor.Products.Product
   alias ArtsyNeighbor.Reviews.ReviewNotifier
 
   # The most of one work an order may hold (a module attribute, so it can
@@ -155,6 +156,27 @@ defmodule ArtsyNeighbor.Orders do
       true ->
         buyer = scope.user
         do_create_order(conversation, buyer, items, delivery_method)
+    end
+  end
+
+  @doc """
+  Whether a new order for `product` could be made at all, before
+  anything is made for it: the work is for sale (`Products.for_sale?/1`,
+  which also needs its artist's profile `:active`) and the artist
+  profile has an owner. The same two checks `create_order/4` makes (it
+  makes them again, as things can change in between).
+
+  Used by "Request to buy" before it starts a new conversation, so a
+  click that can't lead to an order leaves no empty conversation behind
+  and doesn't use up the buyer's limit of new conversations.
+
+  Returns `:ok`, `{:error, :not_available}` or `{:error, :no_owner}`.
+  """
+  def check_orderable(%Product{} = product) do
+    cond do
+      not Products.for_sale?(product.id) -> {:error, :not_available}
+      not artist_has_owner?(product.artist_id) -> {:error, :no_owner}
+      true -> :ok
     end
   end
 

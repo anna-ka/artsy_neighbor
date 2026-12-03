@@ -31,6 +31,7 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
   alias ArtsyNeighbor.Images
   alias ArtsyNeighbor.Products
   alias ArtsyNeighbor.Conversations
+  alias ArtsyNeighbor.RateLimit
   alias ArtsyNeighbor.Reviews
   alias ArtsyNeighborWeb.Params
 
@@ -358,9 +359,15 @@ defmodule ArtsyNeighborWeb.ArtistLive.Show do
     artist_id = socket.assigns.artist.id
     buyer_id = socket.assigns.current_scope.user.id
 
-    case Conversations.find_or_create_conversation(buyer_id, artist_id) do
+    # A new conversation counts towards the buyer's limit
+    # (RateLimit, :new_conversation).
+    case Conversations.open_conversation_with_artist(buyer_id, artist_id) do
       {:ok, conversation} ->
         {:noreply, push_navigate(socket, to: ~p"/messages/#{conversation.id}")}
+
+      {:error, {:rate_limited, ms_left}} ->
+        {:noreply,
+         put_flash(socket, :error, RateLimit.refusal_message(:new_conversation, ms_left))}
 
       {:error, _changeset} ->
         {:noreply, put_flash(socket, :error, "Something went wrong. Please try again.")}
