@@ -820,6 +820,35 @@ defmodule ArtsyNeighbor.Images do
     end
   end
 
+  # A tiny SVG picture, for untrusted_formats_blocked?/0.
+  @svg_sample ~s(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>)
+
+  @doc """
+  True if libvips refuses the file formats it marks as unsafe for files
+  from strangers (SVG, PDF, ...), so an upload in one of them never
+  reaches that format's parser. That needs the environment variable
+  `VIPS_BLOCK_UNTRUSTED` set before the app starts: the Dockerfile sets
+  it for the server, `~/.zshenv` on the Mac (README, "Machine setup").
+  Setting it from Elixir (`System.put_env`) doesn't work: that changes
+  only Erlang's own copy of the environment, which libvips never reads.
+
+  It asks libvips' SVG reader directly to read a tiny SVG. Only the
+  answer "operation is blocked" counts as blocked. Any other error (no
+  SVG reader, the reader failing for some other reason) gives false:
+  then we can't tell, and other untrusted readers (PDF, ImageMagick,
+  ...) might still be open. Used by
+  `ArtsyNeighbor.Release.image_support/0` and the tests.
+  """
+  def untrusted_formats_blocked? do
+    case Vix.Vips.Operation.svgload_buffer(@svg_sample) do
+      {:error, message} when is_binary(message) ->
+        String.contains?(message, "operation is blocked")
+
+      _read_or_other_error ->
+        false
+    end
+  end
+
   # The display sizes are made from the decoded photo in memory (see
   # make_webp_files/3), which is already upright and sRGB.
   defp make_display_sizes(decoded, work_dir) do

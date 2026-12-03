@@ -26,13 +26,22 @@ defmodule ArtsyNeighbor.Release do
   end
 
   @doc """
-  Look-only check that this machine's libvips can decode iPhone (HEIC)
-  photos. Prints a short report; raises if decoding fails, so a script
-  running it stops with an error.
+  Look-only check that this machine's libvips refuses the file formats
+  it marks as untrusted (`VIPS_BLOCK_UNTRUSTED`, set in the Dockerfile;
+  see `ArtsyNeighbor.Images.untrusted_formats_blocked?/0`) and can
+  decode iPhone (HEIC) photos. Runs both checks and prints both
+  results, then raises if either failed, so a script running it stops
+  with an error.
 
-  On Fly (see `docs/tigris.md`):
+  On Fly (see `docs/tigris.md`), with `rpc`, so it asks the running
+  site's own libvips (`eval` would start a separate copy of the app
+  from the ssh session's environment). The Machine must be awake
+  (`docs/deploy.md` §5):
 
-      fly ssh console -C "/app/bin/artsy_neighbor eval 'ArtsyNeighbor.Release.image_support()'"
+      fly ssh console -C "/app/bin/artsy_neighbor rpc 'ArtsyNeighbor.Release.image_support()'"
+
+  In a Docker image on the Mac, where no site is running, `eval` is
+  right (`docs/tigris.md` §5).
 
   It decodes `priv/image_check/check.heic`, a tiny HEVC-encoded sample
   (made from a test picture, no location data). Decoding the pixels is
@@ -41,17 +50,45 @@ defmodule ArtsyNeighbor.Release do
   """
   def image_support do
     load_app()
-    sample = Application.app_dir(@app, "priv/image_check/check.heic")
-
     IO.puts("libvips version: #{Vix.Vips.version()}")
+
+    blocked_ok? = check_untrusted_formats_blocked()
+    heic_ok? = check_heic_decoding()
+
+    if not (blocked_ok? and heic_ok?) do
+      raise "Image check FAILED, see above."
+    end
+
+    :ok
+  end
+
+  # Part of image_support/0: prints the result, returns true if all is well.
+  defp check_untrusted_formats_blocked do
+    if ArtsyNeighbor.Images.untrusted_formats_blocked?() do
+      IO.puts("Untrusted formats (SVG, PDF, ...) blocked: yes")
+      true
+    else
+      IO.puts(
+        "Untrusted formats (SVG, PDF, ...) blocked: NO (or can't tell). " <>
+          "Is VIPS_BLOCK_UNTRUSTED=1 set in the Dockerfile?"
+      )
+
+      false
+    end
+  end
+
+  # Part of image_support/0: prints the result, returns true if all is well.
+  defp check_heic_decoding do
+    sample = Application.app_dir(@app, "priv/image_check/check.heic")
 
     with {:ok, image} <- Image.open(sample),
          {:ok, webp_bytes} <- Image.write(image, :memory, suffix: ".webp") do
       IO.puts("HEIC decode: OK (#{byte_size(webp_bytes)} bytes of WebP)")
-      :ok
+      true
     else
       {:error, reason} ->
-        raise "HEIC decode FAILED: #{inspect(reason)}"
+        IO.puts("HEIC decode: FAILED: #{inspect(reason)}")
+        false
     end
   end
 

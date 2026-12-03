@@ -93,6 +93,18 @@ ENV LANG=en_US.UTF-8
 ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
+# libvips refuses the file formats it marks as unsafe for files from
+# strangers (SVG, PDF, ImageMagick, JPEG 2000, ...), so an upload in
+# one of them is never handed to that format's parser. The formats we
+# accept (JPEG, PNG, WebP, TIFF, HEIC/AVIF) aren't among them. Not all
+# others are blocked: GIF and libvips' text "matrix" format are still
+# read before our own format check (Images.check_format) refuses them,
+# so that check stays needed. libvips reads this once, when it starts,
+# from the real environment (Elixir's System.put_env can't set it). On
+# the Mac it's in ~/.zshenv (README, "Machine setup"). Check on the live
+# machine: ArtsyNeighbor.Release.image_support/0 (with rpc).
+ENV VIPS_BLOCK_UNTRUSTED=1
+
 WORKDIR "/app"
 RUN chown nobody /app
 

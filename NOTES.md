@@ -1173,10 +1173,43 @@ which is mechanical and done once, up front.
         /code-review): the favicon link pointed at
         `/images/favicon.ico`, which doesn't exist; it now uses
         Phoenix's default `/favicon.ico` until the real one (step 1).
-        Still to check in the deployed image: `docs/private/`
-        deployment plan, step A.6. Building from a clean `git clone`
+        Checked in the deployed image 2026-12-03 (`docs/private/`
+        deployment plan, step A.6): only the five category pictures,
+        `seed/` and `site/` under `images/` (plus Phoenix's
+        fingerprinted copies), no `notes/` or `uploads/`, and all 111
+        sample photos found by the running site. Building from a clean `git clone`
         (the audit's other idea) not done: it would change the deploy
         steps.
+     7. *DONE 2026-12-03:* **S-11, libvips parsed any format before
+        our format check.** `Image.open/1` lets libvips pick a reader
+        from the file's content, so an SVG or PDF named `photo.jpg`
+        went through librsvg / poppler before `check_format/2` refused
+        it. The Dockerfile now sets `ENV VIPS_BLOCK_UNTRUSTED=1`:
+        libvips then refuses every format it marks as unsafe for files
+        from strangers (SVG, PDF, ImageMagick, JPEG 2000, JPEG-XL,
+        OpenEXR, scientific formats). Ours (JPEG, PNG, WebP, TIFF,
+        HEIC/AVIF) aren't among them. GIF and libvips' text "matrix"
+        format are still read before our check refuses them (small
+        readers, libvips trusts them), so `check_format/2` stays
+        needed. `vix` 0.42 has no call to block single readers, so the
+        narrower "allow only our five" isn't possible from Elixir.
+        libvips reads the variable when it starts, from the real
+        environment: `System.put_env` doesn't reach it (it changes
+        only Erlang's own copy), so on the Mac it's
+        `export VIPS_BLOCK_UNTRUSTED=1` in `~/.zshenv` (README; not
+        `~/.zshrc`, which only typed-into terminals read). Without it
+        the `:untrusted_blocked` test is skipped with a note; with it
+        the test runs and fails if libvips doesn't block.
+        `Images.untrusted_formats_blocked?/0` asks the SVG reader
+        directly and counts only "operation is blocked" as blocked. It
+        is checked by that test and by `Release.image_support/0`
+        (on Fly with `rpc`, so the running site's libvips is asked),
+        which runs both its checks and then fails if either did
+        (`docs/tigris.md` §5). Checked in the Docker image built on
+        the Mac. From her /code-review (6 findings, all fixed in the
+        same commit): `~/.zshenv`, the stricter check, the test
+        decided by the variable, `rpc`, both checks always run, and
+        the list of what's still read corrected.
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`
@@ -1284,8 +1317,9 @@ which is mechanical and done once, up front.
 6. **Developer's own rehearsal** on the deployed site, as vendor, buyer,
    and admin; fix what turns up. Then **invite testers**.
    *Added 2026-12-03 (after S-10):* before testers, check what is
-   inside the deployed image (`docs/private/` deployment plan, step
-   A.6) and clean up the dev-only leftovers still there:
+   inside the deployed image again (`docs/private/` deployment plan,
+   step A.6; first checked 2026-12-03, all fine) and clean up the
+   dev-only leftovers still there:
    - the five loose category pictures (`priv/static/images/cat-*.jpg`,
      `pottery-cat.jpg`) that `.dockerignore` lets through only because
      the sample categories point at them. When the categories and
@@ -1338,6 +1372,23 @@ on how the test suite is organized is a good first step.
   (`UserSessionController`) doesn't show up. Fix: a clear message
   right under the field, e.g. "Please enter your email address, not
   your username." Matters for older users.
+- **Ultra HDR JPEGs are refused where libvips is 8.18 or newer** (found
+  2026-12-03, during S-11). Newer Android phones (Pixel, recent
+  Samsung) save photos as Ultra HDR: an ordinary JPEG plus a hidden
+  "gain map" for HDR screens. libvips 8.18 has a reader for these,
+  `uhdrload`, which it picks before `jpegload`; our `@allowed_loaders`
+  in `images.ex` doesn't list it, so the artist gets "We couldn't read
+  this file as a photo". Today only on the Mac (Homebrew 8.18.7); Fly
+  has 8.16.1, which reads them as plain JPEGs, so the live site
+  accepts them. It will break there once Debian's libvips reaches
+  8.18. Agreed (developer, 2026-12-03): accept them, as the next small
+  commit after S-11. To do: add `uhdrload` (treat it like a JPEG:
+  only the ordinary picture is kept, the gain map is dropped when the
+  WebP files are made), check whether it shrinks big photos while
+  reading like `jpegload` does (`big_photo?/3`, `@decoded_in_full`) and
+  that the colours come out right, and add a real Ultra HDR sample
+  photo to the tests (libvips' `uhdrsave` needs gain-map details, so a
+  phone photo, stripped of location, is easier).
 
 -* IN the conversation window between a vendor and an artist: add a note saying that to make a purchase click button in the correcponding products' webpage. or you can do it from a panel here and add a button to open a panel to choose a product from this specific artist, perhaps with search field. Should be similar to the same panel that vendors have for this purpose.
 

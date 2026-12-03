@@ -245,6 +245,31 @@ defmodule ArtsyNeighbor.ImagesTest do
                Images.process_upload(path, "photo.gif", folder)
     end
 
+    # Runs only with VIPS_BLOCK_UNTRUSTED=1 in the environment the tests
+    # started from (~/.zshenv, README; the Dockerfile on the server),
+    # otherwise skipped, see test_helper.exs. Without it, libvips would
+    # open this with its SVG parser and only our format check would
+    # refuse it afterwards.
+    @tag :untrusted_blocked
+    test "an SVG renamed to .jpg: libvips refuses to open it at all, " <>
+           "so the SVG parser never sees it",
+         %{dir: dir, folder: folder} do
+      assert Images.untrusted_formats_blocked?()
+
+      path = Path.join(dir, "photo.jpg")
+
+      File.write!(
+        path,
+        ~s(<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000">) <>
+          ~s(<rect width="1000" height="1000" fill="red"/></svg>)
+      )
+
+      assert {:error, _reason} = Image.open(path)
+
+      assert {:error, "We couldn't read this file as a photo." <> _} =
+               Images.process_upload(path, "photo.jpg", folder)
+    end
+
     test "nothing is stored for a refused photo", %{dir: dir, folder: folder} do
       path = make_test_photo(dir, "small.jpg", fn image -> Image.thumbnail!(image, 700) end)
       {:error, _} = Images.process_upload(path, "small.jpg", folder)

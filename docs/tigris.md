@@ -217,9 +217,13 @@ Then:
 
 1. **HEIC on the live machine:**
    ```
-   fly ssh console -C "/app/bin/artsy_neighbor eval 'ArtsyNeighbor.Release.image_support()'"
+   fly ssh console -C "/app/bin/artsy_neighbor rpc 'ArtsyNeighbor.Release.image_support()'"
    ```
-   Expect `HEIC decode: OK`. *2026-11-15: `libvips version: 8.16.1`,
+   Expect `HEIC decode: OK` (and, since audit S-11, `Untrusted formats
+   (SVG, PDF, ...) blocked: yes`). `rpc` asks the running site's own
+   libvips, so the Machine must be awake (open the site first,
+   `docs/deploy.md` §5). (Until 2026-12-03 this said `eval`, which
+   starts a separate copy of the app from the ssh session.) *2026-11-15: `libvips version: 8.16.1`,
    `HEIC decode: OK (998 bytes of WebP)`; the `sctp` warning before it
    is harmless.*
 2. **Upload** a product photo (an iPhone photo, and a HEIC file from
@@ -304,7 +308,7 @@ Then:
 | `fly secrets list` | secret names (never values) |
 | `curl -I <photo address>` | whether a photo is reachable, and its headers |
 
-## 5. HEIC check with Docker on the Mac
+## 5. Image check (HEIC, blocked formats) with Docker on the Mac
 
 Builds the same image Fly builds, then runs the check inside it.
 Docker Desktop must be running.
@@ -318,6 +322,13 @@ docker run --rm \
   -e AWS_ACCESS_KEY_ID=x -e AWS_SECRET_ACCESS_KEY=x \
   artsy-neighbor-check /app/bin/artsy_neighbor eval 'ArtsyNeighbor.Release.image_support()'
 ```
+
+It also checks that libvips refuses the file formats it doesn't trust
+(SVG, PDF, ...; `VIPS_BLOCK_UNTRUSTED` in the Dockerfile, audit S-11).
+A good run prints "Untrusted formats (SVG, PDF, ...) blocked: yes" and
+"HEIC decode: OK". Both checks always run and print their result; if
+either failed, the run ends with "Image check FAILED". Here it's `eval`,
+since no site is running in this container; on Fly it's `rpc` (§3.5).
 
 The `-e` values are dummies: the release only checks that they exist;
 the check uses neither the database nor Tigris. The Mac's chip (ARM)

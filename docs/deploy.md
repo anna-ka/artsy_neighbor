@@ -331,6 +331,18 @@ fly ssh console                      # a shell inside the app Machine
 ```
 
 `fly ssh console` uses your Fly login, so no password is needed.
+
+**"app … has no started VMs"** means the Machine is asleep:
+`fly.toml` lets it stop when nobody uses the site
+(`auto_stop_machines`, `min_machines_running = 0`). A web visit wakes
+it, but `fly ssh console` does not. Open the site in the browser (or
+run `fly machine start`), then run the command again within a minute
+or two. (A `WARN` that the running flyctl agent is older than flyctl
+is harmless: the agent restarts itself.) An `=ESOCK WARNING MSG`
+about `libsctp.so.1` before an `rpc` result is harmless too: Erlang
+looks for a library for a network protocol (SCTP) the app doesn't
+use; the command still runs.
+
 `remote` connects to the already-running app, so **everything typed
 there acts on production data for real**.
 
