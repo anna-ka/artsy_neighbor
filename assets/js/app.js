@@ -27,9 +27,51 @@ import topbar from "../vendor/topbar"
 // Shrinks big photos in the photo forms before they're uploaded.
 import {PhotoShrink} from "./photo_shrink"
 
+// The message list of a conversation (ConversationLive.Show). It opens
+// scrolled down to the newest message. After a change it looks at what
+// changed:
+// - earlier messages added at the top ("Show earlier messages"): shows
+//   them, filling most of the box, with the message that used to be
+//   first still in sight near the bottom of the box, so the person
+//   sees that something was added and where the earlier ones end;
+// - a new message at the bottom: scrolls down to it, but only if the
+//   person was already at (or near) the bottom, or the message is their
+//   own (the server marks those data-mine). Someone reading older
+//   messages higher up keeps their place when the other side writes;
+// - a message changed in place (deleted): nothing moves.
+// beforeUpdate notes the first and last message, and whether the list
+// was at the bottom, just before LiveView changes the list; updated
+// compares.
 const ScrollToBottom = {
-  mounted()  { this.scrollToBottom() },
-  updated()  { this.scrollToBottom() },
+  mounted() { this.scrollToBottom() },
+  beforeUpdate() {
+    this.oldFirst = this.el.firstElementChild
+    this.oldLast = this.el.lastElementChild
+    // "Near": within 40 pixels, about one line of text.
+    const distanceFromBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight
+    this.wasNearBottom = distanceFromBottom < 40
+  },
+  updated() {
+    const first = this.el.firstElementChild
+    const last = this.el.lastElementChild
+    const addedAtTop = this.oldFirst && first !== this.oldFirst
+    const addedAtBottom = last !== this.oldLast
+
+    if (addedAtTop) {
+      this.showEarlierAbove(this.oldFirst)
+    } else if (addedAtBottom) {
+      const isMine = last && last.hasAttribute("data-mine")
+      if (this.wasNearBottom || isMine) this.scrollToBottom()
+    }
+  },
+  // Scrolls so that oldFirst's top is three quarters of the way down
+  // the box: the newly added messages fill the box above it.
+  showEarlierAbove(oldFirst) {
+    const boxTop = this.el.getBoundingClientRect().top
+    // Where oldFirst starts within the whole list, scrolled or not.
+    const oldFirstTop = oldFirst.getBoundingClientRect().top - boxTop + this.el.scrollTop
+    this.el.scrollTop = Math.max(0, oldFirstTop - this.el.clientHeight * 0.75)
+  },
   scrollToBottom() { this.el.scrollTop = this.el.scrollHeight }
 }
 

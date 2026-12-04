@@ -219,6 +219,100 @@ defmodule ArtsyNeighbor.ConversationsTest do
   end
 
   # ---------------------------------------------------------------------------
+  # list_events_page/3
+  # ---------------------------------------------------------------------------
+
+  describe "list_events_page/3" do
+    setup do
+      {buyer, artist} = setup_buyer_and_artist()
+      {:ok, conv} = Conversations.find_or_create_conversation(buyer.id, artist.id)
+      %{buyer: buyer, conv: conv}
+    end
+
+    # Inserts a message with the given time, so tests can put several
+    # in the same second, as happens on the site.
+    defp insert_event_at(conv, buyer, body, inserted_at) do
+      Repo.insert!(%ConversationEvent{
+        conversation_id: conv.id,
+        actor_type: :buyer,
+        actor_id: buyer.id,
+        event_type: :message,
+        body: body,
+        inserted_at: inserted_at
+      })
+    end
+
+    defp bodies(events) do
+      Enum.map(events, fn event -> event.body end)
+    end
+
+    test "the newest page has the newest events, oldest first, and says if there are earlier ones",
+         %{buyer: buyer, conv: conv} do
+      start = ~U[2026-12-01 10:00:00Z]
+
+      for minute <- 1..5 do
+        insert_event_at(conv, buyer, "m#{minute}", DateTime.add(start, minute, :minute))
+      end
+
+      {events, more_earlier} = Conversations.list_events_page(conv.id, nil, 3)
+      assert bodies(events) == ["m3", "m4", "m5"]
+      assert more_earlier
+
+      {earlier, more_earlier} = Conversations.list_events_page(conv.id, hd(events), 3)
+      assert bodies(earlier) == ["m1", "m2"]
+      refute more_earlier
+    end
+
+    test "exactly a page's worth of events: no earlier ones", %{buyer: buyer, conv: conv} do
+      start = ~U[2026-12-01 10:00:00Z]
+
+      for minute <- 1..3 do
+        insert_event_at(conv, buyer, "m#{minute}", DateTime.add(start, minute, :minute))
+      end
+
+      {events, more_earlier} = Conversations.list_events_page(conv.id, nil, 3)
+      assert bodies(events) == ["m1", "m2", "m3"]
+      refute more_earlier
+    end
+
+    # Audit C-9: inserted_at has whole seconds only, so paging by it
+    # alone would skip the events that share a second with the earliest
+    # one shown.
+    test "events in the same second are neither skipped nor repeated", %{
+      buyer: buyer,
+      conv: conv
+    } do
+      same_second = ~U[2026-12-01 10:00:00Z]
+
+      for n <- 1..5 do
+        insert_event_at(conv, buyer, "m#{n}", same_second)
+      end
+
+      {page1, more1} = Conversations.list_events_page(conv.id, nil, 2)
+      {page2, more2} = Conversations.list_events_page(conv.id, hd(page1), 2)
+      {page3, more3} = Conversations.list_events_page(conv.id, hd(page2), 2)
+
+      assert bodies(page1) == ["m4", "m5"]
+      assert more1
+      assert bodies(page2) == ["m2", "m3"]
+      assert more2
+      assert bodies(page3) == ["m1"]
+      refute more3
+    end
+
+    test "only the conversation's own events", %{buyer: buyer, conv: conv} do
+      other_artist = artist_fixture()
+      {:ok, other_conv} = Conversations.find_or_create_conversation(buyer.id, other_artist.id)
+
+      insert_event_at(conv, buyer, "mine", ~U[2026-12-01 10:00:00Z])
+      insert_event_at(other_conv, buyer, "other", ~U[2026-12-01 10:00:00Z])
+
+      assert {[%ConversationEvent{body: "mine"}], false} =
+               Conversations.list_events_page(conv.id)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # mark_conversation_read/3
   # ---------------------------------------------------------------------------
 

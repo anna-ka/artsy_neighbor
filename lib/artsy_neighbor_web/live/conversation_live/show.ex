@@ -77,9 +77,15 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
           msg_changeset =
             ConversationEvent.message_changeset(%ConversationEvent{event_type: :message}, %{})
 
+          # The newest events only; "Show earlier messages" adds the
+          # ones before them (show_earlier_messages below).
+          {events, more_earlier} = Conversations.list_events_page(conversation.id)
+
           socket =
             socket
-            |> stream(:messages, Conversations.list_events_for_conversation(conversation.id))
+            |> stream(:messages, events)
+            |> assign(:earliest_shown, List.first(events))
+            |> assign(:more_earlier, more_earlier)
             |> assign(:conversation, conversation)
             |> assign(:is_system, is_system)
             |> assign(:current_role, current_role)
@@ -187,6 +193,22 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
               </p>
             </div>
 
+            <%!-- Earlier messages. Outside the list: LiveView can't
+                 remove a non-message element from a stream's list once
+                 it is there, and this button goes away when all are
+                 shown. --%>
+            <div :if={@more_earlier} class="flex justify-center mb-3">
+              <button
+                type="button"
+                id="show-earlier-messages"
+                phx-click="show_earlier_messages"
+                phx-disable-with="Loading…"
+                class="btn btn-outline btn-sm"
+              >
+                Show earlier messages
+              </button>
+            </div>
+
             <%!-- Message thread --%>
             <ul
               id="msg-list"
@@ -194,7 +216,13 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
               phx-hook="ScrollToBottom"
               class="flex flex-col gap-1 mb-6 overflow-y-auto max-h-[60vh]"
             >
-              <li :for={{dom_id, message} <- @streams.messages} id={dom_id}>
+              <%!-- data-mine: the person's own message or order action;
+                   the list's scroll hook always scrolls down to those. --%>
+              <li
+                :for={{dom_id, message} <- @streams.messages}
+                id={dom_id}
+                data-mine={message.actor_type == @current_role}
+              >
                 <%= if message.event_type == :status_change or @is_system do %>
                   <%!-- Status-change events and all system-inbox messages render as
                        banners with linkify so URLs become clickable links. --%>
@@ -679,6 +707,39 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
 
       _ ->
         {:noreply, put_flash(socket, :error, "Couldn't delete that message.")}
+    end
+  end
+
+  # Adds the page of events just before the earliest one shown, at the
+  # top of the list. The page keeps the earliest event itself (in
+  # @earliest_shown), so the browser sends nothing to trust.
+  # list_events_page/3 gives them oldest first; stream(..., at: 0) puts
+  # each one at the top in turn, so they go in newest first to end up
+  # in the right order.
+  def handle_event("show_earlier_messages", _params, socket) do
+    if socket.assigns.more_earlier do
+      {events, more_earlier} =
+        Conversations.list_events_page(
+          socket.assigns.conversation.id,
+          socket.assigns.earliest_shown
+        )
+
+      # No events can only mean the earlier ones were deleted from the
+      # database meanwhile: keep the earliest one shown as it was (nil
+      # would mean "the newest page" and show those again).
+      earliest_shown =
+        case events do
+          [] -> socket.assigns.earliest_shown
+          [earliest | _] -> earliest
+        end
+
+      {:noreply,
+       socket
+       |> stream(:messages, Enum.reverse(events), at: 0)
+       |> assign(:earliest_shown, earliest_shown)
+       |> assign(:more_earlier, more_earlier)}
+    else
+      {:noreply, socket}
     end
   end
 

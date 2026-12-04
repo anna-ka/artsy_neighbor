@@ -200,6 +200,75 @@ defmodule ArtsyNeighborWeb.ConversationLive.ShowTest do
   end
 
   # ---------------------------------------------------------------------------
+  # Earlier messages (audit C-9)
+  # ---------------------------------------------------------------------------
+
+  describe "show earlier messages" do
+    setup %{conn: conn} do
+      %{buyer: buyer, conv: conv} = setup_conversation()
+      %{conn: log_in_user(conn, buyer), buyer: buyer, conv: conv}
+    end
+
+    # "Message 01" ... so that no body is the start of another.
+    defp numbered(n), do: "Message " <> String.pad_leading("#{n}", 2, "0")
+
+    # The scroll hook always scrolls down to the person's own new
+    # message, and only to the other side's if the list was at the bottom.
+    test "the person's own messages are marked data-mine, the other side's not", %{
+      conn: conn,
+      buyer: buyer,
+      conv: conv
+    } do
+      mine = seed_message(conv, buyer.id, :buyer, "From the buyer")
+      theirs = seed_message(conv, conv.artist.user_id, :vendor, "From the artist")
+
+      {:ok, live, _html} = live(conn, ~p"/messages/#{conv.id}")
+      assert has_element?(live, "#messages-#{mine.id}[data-mine]")
+      assert has_element?(live, "#messages-#{theirs.id}")
+      refute has_element?(live, "#messages-#{theirs.id}[data-mine]")
+    end
+
+    test "no button while all messages fit on the page", %{conn: conn, buyer: buyer, conv: conv} do
+      seed_message(conv, buyer.id, :buyer, "Hello")
+
+      {:ok, live, _html} = live(conn, ~p"/messages/#{conv.id}")
+      refute has_element?(live, "#show-earlier-messages")
+    end
+
+    # The page shows the newest 50. The messages are posted within a
+    # second or two, so most share a second: the earlier page must still
+    # have exactly the two not shown, in order, before the others.
+    test "the button adds the earlier messages above, then goes away", %{
+      conn: conn,
+      buyer: buyer,
+      conv: conv
+    } do
+      for n <- 1..52 do
+        seed_message(conv, buyer.id, :buyer, numbered(n))
+      end
+
+      {:ok, live, html} = live(conn, ~p"/messages/#{conv.id}")
+      refute html =~ numbered(1)
+      refute html =~ numbered(2)
+      assert html =~ numbered(3)
+      assert has_element?(live, "#show-earlier-messages")
+
+      html = live |> element("#show-earlier-messages") |> render_click()
+
+      assert html =~ numbered(1)
+      refute has_element?(live, "#show-earlier-messages")
+
+      positions =
+        Enum.map([1, 2, 3, 52], fn n ->
+          {position, _length} = :binary.match(html, numbered(n))
+          position
+        end)
+
+      assert positions == Enum.sort(positions)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # Posting a message
   # ---------------------------------------------------------------------------
 

@@ -1260,11 +1260,23 @@ which is mechanical and done once, up front.
            join). Now a left join; the list shows such a work as
            "No category" (its row read `product.category.name`, which
            would have crashed).
-        2. **C-9:** a conversation shows only its newest 50 events and
-           has no "show earlier messages"
-           (`list_events_before/3` and `has_events_before?/2` exist,
-           unused). Page by `(inserted_at, id)` together, since
-           `inserted_at` has one-second precision.
+        2. *DONE 2026-12-04:* **C-9:** a conversation showed only its
+           newest 50 events, with no way to reach older ones. Now a
+           "Show earlier messages" button above the list adds the 50
+           before, as often as needed
+           (`Conversations.list_events_page/3`, which pages by
+           `(inserted_at, id)` together, since `inserted_at` has
+           whole seconds only; it replaced the unused
+           `list_events_before/3` and `has_events_before?/2`). The
+           list's scroll hook now shows the added earlier messages,
+           with the one that was first still in sight below them; it
+           scrolls down to a new message only if the reader was at the
+           bottom or the message is their own (`data-mine`), and no
+           longer jumps when a message is deleted. From her
+           /code-review (3 nits, all fixed in the same commit): keep
+           the reader's place when the other side writes, make the
+           button's effect visible, mark the old plan's functions as
+           superseded. Checked in the browser on dev.
         3. **C-8:** the review rules contradict each other (editing
            window 30 vs 14 days, blind reviews, four different "day 14"
            comparisons, the context trusting its callers).

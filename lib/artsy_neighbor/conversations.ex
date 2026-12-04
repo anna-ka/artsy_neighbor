@@ -3,8 +3,9 @@ defmodule ArtsyNeighbor.Conversations do
   The Conversations context.
   """
 
-  # module attribute to set how many messages to load by default when loading a conversation.
-  # also acts as a buffer size for loading more
+  # How many events (messages and order events) a conversation page
+  # shows when it opens, and how many more each press of "Show earlier
+  # messages" adds (list_events_page/3).
   @conversation_events_limit 50
 
   import Ecto.Query, warn: false
@@ -254,47 +255,54 @@ defmodule ArtsyNeighbor.Conversations do
   end
 
   @doc """
-    Lists the most recent conversation events for a given conversation,
-    up to the limit defined by @conversation_events_limit.
-    Sorted by most recent first.
+  Lists the newest events of a conversation (at most `limit`), oldest
+  first. Used by tests; the conversation page uses `list_events_page/3`,
+  which also says whether there are earlier ones.
   """
   def list_events_for_conversation(conversation_id, limit \\ @conversation_events_limit) do
-    # id as a secondary sort key: inserted_at is second-precision, so two
-    # events posted within the same second (a status-change event immediately
-    # followed by another action, which happens routinely) would otherwise
-    # sort arbitrarily relative to each other.
-    Repo.all(
+    {events, _more_earlier} = list_events_page(conversation_id, nil, limit)
+    events
+  end
+
+  @doc """
+  Lists one page of a conversation's events (messages and order
+  events), at most `limit` of them, oldest first, for the conversation
+  page. Returns `{events, more_earlier}`, where `more_earlier` is true
+  when there are still earlier events than these.
+
+  `before` is `nil` for the newest page. For the page before that, it is
+  the earliest event already shown: the page then has the events just
+  before it.
+
+  Events are ordered by `inserted_at` and then `id`, both here and on
+  the page. `inserted_at` counts whole seconds only, and two events often
+  share a second (an order event and the message right after it), so
+  "before" compares both: an earlier second, or the same second and a
+  smaller id. Comparing `inserted_at` alone would skip the events that
+  share a second with the earliest one shown.
+  """
+  def list_events_page(conversation_id, before \\ nil, limit \\ @conversation_events_limit) do
+    # One more than asked for: if it comes back, there are earlier
+    # events, without a second query to ask.
+    query =
       from e in ConversationEvent,
         where: e.conversation_id == ^conversation_id,
         order_by: [desc: e.inserted_at, desc: e.id],
-        limit: ^limit
-    )
-    |> Enum.reverse()
+        limit: ^(limit + 1)
+
+    newest_first = query |> only_before(before) |> Repo.all()
+
+    more_earlier = length(newest_first) > limit
+    events = newest_first |> Enum.take(limit) |> Enum.reverse()
+
+    {events, more_earlier}
   end
 
-  @doc """
-    Lists conversation events for a given conversation that were created before a certain datetime,
-    up to the limit defined by @conversation_events_limit.
-    Sorted by most recent first.
-  """
-  def list_events_before(conversation_id, before_dt, limit \\ @conversation_events_limit) do
-    Repo.all(
-      from e in ConversationEvent,
-        where: e.conversation_id == ^conversation_id and e.inserted_at < ^before_dt,
-        order_by: [desc: e.inserted_at, desc: e.id],
-        limit: ^limit
-    )
-    |> Enum.reverse()
-  end
+  defp only_before(query, nil), do: query
 
-  @doc """
-    Checks if there are any conversation events for a given conversation that were created before a certain datetime.
-  """
-  def has_events_before?(conversation_id, before_dt) do
-    Repo.exists?(
-      from e in ConversationEvent,
-        where: e.conversation_id == ^conversation_id and e.inserted_at < ^before_dt
-    )
+  defp only_before(query, %ConversationEvent{inserted_at: inserted_at, id: id}) do
+    from e in query,
+      where: e.inserted_at < ^inserted_at or (e.inserted_at == ^inserted_at and e.id < ^id)
   end
 
   @doc """
