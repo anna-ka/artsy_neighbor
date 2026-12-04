@@ -1151,7 +1151,30 @@ which is mechanical and done once, up front.
         `mix deps.update`, read the changelogs for breaking changes
         (ex_aws_s3 2.6 is a minor version up), run precommit and the
         prod compile, and try photo upload and delete on dev and on
-        the Fly preview (Tigris). One commit, on its own. Later:
+        the Fly preview (Tigris). One commit, on its own.
+        *Done 2026-12-03 (checked: photo upload and delete on dev
+        and on the Fly preview with Tigris):* updated phoenix
+        1.8.17, phoenix_live_view 1.2.15, plug 1.20.4, db_connection
+        2.10.3, ex_aws 2.8.3, ex_aws_s3 2.6.1, swoosh 1.30.0 (which
+        allows idna 8.0.0). Mix also updated what they depend on
+        (bandit 1.15, finch 0.25, igniter 0.9, lazy_html 0.1.16 and
+        smaller ones). How the advisories touch us: the two that
+        reach this site are `plug` (anyone could send a multipart
+        request that uses up memory) and LiveView (a hand-made join
+        message skipped the `live_session` `on_mount` checks; the
+        attacker needed a page loaded while logged in, and most of
+        our pages would crash without `current_scope`). The others
+        need an attacker to choose S3 bucket names, keys, tags or
+        metadata (ours come from settings and `Images`), use
+        Presence or binary channel broadcasts (we use neither), or
+        decode untrusted terms (our one `binary_to_term` reads our
+        own `.owner` file). Changelogs: nothing breaking for us;
+        LiveView now raises on a patch to a page without
+        `handle_params/3` (all our patching pages have one).
+        Still to update, no advisories (separate commit): ecto_sql
+        3.15, postgrex 0.23, gettext 1.1;
+        `argon2_elixir` 5.0 and `image` 0.75 need a change in
+        `mix.exs` (check changelogs first). Later:
         `mix deps.get` shows advisories every time; a regular check
         (`mix hex.audit` / `mix deps.audit` in precommit) is S-17.
      6. *DONE 2026-12-03:* **S-10, dev-only files in the Docker
