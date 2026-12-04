@@ -1644,14 +1644,15 @@ defmodule ArtsyNeighbor.ArtistsTest do
     end
 
     # Gives the artist visible reviews with these stars (orders completed
-    # 20 days ago, so past the 14 days in which reviews stay hidden).
+    # long enough ago that the review window, in which reviews stay
+    # hidden, is over).
     defp give_reviews(artist, stars_list) do
       for stars <- stars_list do
         buyer = user_fixture()
 
         order =
           order_fixture(buyer_id: buyer.id, artist_id: artist.id)
-          |> complete_order(20)
+          |> complete_order(review_window_over_days())
 
         vendor_review_fixture(%{
           order_id: order.id,

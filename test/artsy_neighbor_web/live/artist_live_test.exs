@@ -275,7 +275,7 @@ defmodule ArtsyNeighborWeb.ArtistLiveTest do
       refute has_element?(view, "#review-#{review.id} a[href='/products/#{crow.id}']")
     end
 
-    test "leaves out removed reviews and reviews still in their 14 days", %{conn: conn} do
+    test "leaves out removed reviews and reviews still in their review window", %{conn: conn} do
       artist = artist_fixture()
       shown = reviewed_order(artist, body: "Shown")
       removed = reviewed_order(artist, body: "Removed")
@@ -367,8 +367,8 @@ defmodule ArtsyNeighborWeb.ArtistLiveTest do
   end
 
   # A completed order from a new buyer (or `buyer:`) with the artist's
-  # review of it, visible on the artist page: completed 20 days ago
-  # (`completed_days_ago:`), so the 14 days are over, and submitted
+  # review of it, visible on the artist page: completed long enough ago
+  # (`completed_days_ago:`) that the review window is over, and submitted
   # `days_ago:` days ago (for the order of reviews). The order holds
   # `products:` (a new work by the artist if none given).
   defp reviewed_order(artist, opts \\ []) do
@@ -379,7 +379,9 @@ defmodule ArtsyNeighborWeb.ArtistLiveTest do
 
     order =
       order_fixture(buyer_id: buyer.id, artist_id: artist.id)
-      |> complete_order(Keyword.get(opts, :completed_days_ago, 20))
+      |> complete_order(
+        Keyword.get_lazy(opts, :completed_days_ago, fn -> review_window_over_days() end)
+      )
 
     for product <- products do
       %OrderItem{}

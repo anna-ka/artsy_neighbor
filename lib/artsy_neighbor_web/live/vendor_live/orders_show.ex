@@ -1,6 +1,6 @@
 defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
   # Vendor's view of a single sale — items, totals, pickup details, and the
-  # buyer review with Edit/Delete actions within the 30-day edit window.
+  # buyer review with Edit/Delete actions within the review's edit window.
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighbor.Orders
@@ -23,9 +23,10 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
   end
 
   defp load_review(socket, order) do
-    {buyer_review, artist_review, product_reviews_by_product, days_left} =
+    {buyer_review, wrote_buyer_review, artist_review, product_reviews_by_product, days_left} =
       if order.status == :completed do
         br = Reviews.get_buyer_review_for_order(order.id)
+        wrote = Reviews.buyer_review_written?(order.id)
         ar = Reviews.get_vendor_review_for_order(order.id)
 
         prs =
@@ -34,14 +35,17 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
           |> Map.new(&{&1.product_id, &1})
 
         dl = Reviews.days_remaining_in_window(order)
-        {br, ar, prs, dl}
+        {br, wrote, ar, prs, dl}
       else
-        {nil, nil, %{}, 0}
+        {nil, false, nil, %{}, 0}
       end
 
     socket
     |> assign(:order, order)
     |> assign(:buyer_review, buyer_review)
+    # Also true after the vendor deleted their review: they have seen
+    # the buyer's reviews of them already, so they stay shown.
+    |> assign(:wrote_buyer_review, wrote_buyer_review)
     |> assign(:artist_review, artist_review)
     |> assign(:product_reviews_by_product, product_reviews_by_product)
     |> assign(:days_left, days_left)
@@ -54,8 +58,7 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
         {:noreply, assign(socket, :buyer_review, nil)}
 
       {:error, :edit_window_expired} ->
-        {:noreply,
-         put_flash(socket, :error, "The 30-day edit window for this review has closed.")}
+        {:noreply, put_flash(socket, :error, Reviews.edit_window_closed_message())}
 
       # Removed since this page opened (Reviews.soft_delete_buyer_review/2).
       {:error, :artist_removed} ->
@@ -223,8 +226,10 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
               Buyer's reviews of you
             </h2>
 
-            <%!-- Hidden until the vendor has submitted their own review (blind review pattern) --%>
-            <%= if is_nil(@buyer_review) and @days_left > 0 do %>
+            <%!-- Hidden until the vendor has written their own review of the
+                 buyer (blind reviews), or the review window is over. Deleting
+                 their review doesn't hide them again (Reviews.buyer_review_written?/1). --%>
+            <%= if not @wrote_buyer_review and @days_left > 0 do %>
               <p class="text-sm text-base-content/50 italic">
                 Submit your review of the buyer first — you'll be able to see their reviews of you once you have.
               </p>

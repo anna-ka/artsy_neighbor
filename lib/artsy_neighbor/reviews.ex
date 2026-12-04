@@ -9,8 +9,20 @@ defmodule ArtsyNeighbor.Reviews do
   alias ArtsyNeighbor.Reviews.ProductReview
   alias ArtsyNeighbor.Reviews.Flag
 
+  # The two time limits of reviews (see "Windows" near the end):
+  #
+  #   * the review window: for this many days after an order is
+  #     completed, its buyer and vendor can write their reviews of it.
+  #     For the same days the reviews stay hidden from the public unless
+  #     both sides have written one ("blind" reviews: neither writes
+  #     after reading the other's).
+  #   * the edit window: for this many days after a review is
+  #     submitted, its writer can change or delete it (also after the
+  #     review window has closed).
   @review_window_days 14
   @edit_window_days 30
+
+  @seconds_in_a_day 24 * 60 * 60
 
   # ---------------------------------------------------------------------------
   # Create
@@ -311,7 +323,8 @@ defmodule ArtsyNeighbor.Reviews do
   # Scoped to status: :active — a soft-deleted review reads as "no review
   # yet" (so the review form's create-vs-edit check offers a fresh form,
   # which create_vendor_review/1 then revives in place) rather than
-  # resurfacing removed content.
+  # resurfacing removed content. Whether one was ever written is
+  # vendor_review_written?/1 and buyer_review_written?/1 below.
   def get_vendor_review_for_order(order_id) do
     Repo.get_by(VendorReview, order_id: order_id, status: :active)
   end
@@ -326,12 +339,36 @@ defmodule ArtsyNeighbor.Reviews do
     |> Repo.all()
   end
 
+  @doc """
+  True if the buyer of this order has written a review of the vendor,
+  also if they have deleted it since. Having written one is what lets
+  them see the vendor's review of them (and makes the vendor's review
+  of the order count as answered, see below), and deleting their own
+  review must not hide the other side's again.
+  """
+  def vendor_review_written?(order_id) do
+    Repo.exists?(from(vr in VendorReview, where: vr.order_id == ^order_id))
+  end
+
+  @doc """
+  True if the vendor of this order has written a review of the buyer,
+  also if they have deleted it since. See vendor_review_written?/1.
+  """
+  def buyer_review_written?(order_id) do
+    Repo.exists?(from(br in BuyerReview, where: br.order_id == ^order_id))
+  end
+
   # ---------------------------------------------------------------------------
   # Read — visible reviews for public display
   #
-  # A review is visible if both parties have submitted, OR the 14-day window
-  # has expired since order completion. Visibility is computed on read so no
-  # background job is needed.
+  # A review is visible if both parties have written one, OR the review
+  # window of the order is over (see "Windows" below). Visibility is
+  # computed on read so no background job is needed.
+  #
+  # "Written" counts a review its writer has deleted since (status
+  # :removed; the row stays): otherwise someone could hide the other
+  # side's review of them again by deleting their own. So the joins to
+  # the other side's review below don't look at its status.
   # ---------------------------------------------------------------------------
 
   @doc """
@@ -400,13 +437,14 @@ defmodule ArtsyNeighbor.Reviews do
   end
 
   # Every artist's reviews that the public may see: not removed, and
-  # either the artist has reviewed the buyer too, or the 14 days are over.
+  # either the artist has written a review of the buyer too (also if
+  # deleted since), or the review window is over.
   defp all_visible_vendor_reviews do
-    window_cutoff = DateTime.add(DateTime.utc_now(), -@review_window_days, :day)
+    window_cutoff = review_window_cutoff()
 
     from(vr in VendorReview,
       left_join: br in BuyerReview,
-      on: br.order_id == vr.order_id and br.status == :active,
+      on: br.order_id == vr.order_id,
       join: o in ArtsyNeighbor.Orders.Order,
       on: o.id == vr.order_id,
       where: vr.status == :active,
@@ -418,12 +456,11 @@ defmodule ArtsyNeighbor.Reviews do
   defp round_average(average), do: average |> Decimal.to_float() |> Float.round(1)
 
   def list_buyer_reviews_for_user(buyer_id) do
-    now = DateTime.utc_now()
-    window_cutoff = DateTime.add(now, -@review_window_days, :day)
+    window_cutoff = review_window_cutoff()
 
     from(br in BuyerReview,
       left_join: vr in VendorReview,
-      on: vr.order_id == br.order_id and vr.status == :active,
+      on: vr.order_id == br.order_id,
       join: o in ArtsyNeighbor.Orders.Order,
       on: o.id == br.order_id,
       where: br.buyer_id == ^buyer_id,
@@ -464,18 +501,18 @@ defmodule ArtsyNeighbor.Reviews do
   end
 
   # The work's reviews that the public may see: not removed, and either
-  # the artist and the buyer have both reviewed each other, or the 14
-  # days are over.
+  # the artist and the buyer have both reviewed each other (also if
+  # deleted since), or the review window is over.
   defp visible_product_reviews(product_id) do
-    window_cutoff = DateTime.add(DateTime.utc_now(), -@review_window_days, :day)
+    window_cutoff = review_window_cutoff()
 
     from(pr in ProductReview,
       join: o in ArtsyNeighbor.Orders.Order,
       on: o.id == pr.order_id,
       left_join: vr in VendorReview,
-      on: vr.order_id == pr.order_id and vr.status == :active,
+      on: vr.order_id == pr.order_id,
       left_join: br in BuyerReview,
-      on: br.order_id == pr.order_id and br.status == :active,
+      on: br.order_id == pr.order_id,
       where: pr.product_id == ^product_id,
       where: pr.status == :active,
       where: (not is_nil(vr.id) and not is_nil(br.id)) or o.completed_at <= ^window_cutoff
@@ -491,12 +528,11 @@ defmodule ArtsyNeighbor.Reviews do
   end
 
   def avg_rating_for_buyer(buyer_id) do
-    now = DateTime.utc_now()
-    window_cutoff = DateTime.add(now, -@review_window_days, :day)
+    window_cutoff = review_window_cutoff()
 
     from(br in BuyerReview,
       left_join: vr in VendorReview,
-      on: vr.order_id == br.order_id and vr.status == :active,
+      on: vr.order_id == br.order_id,
       join: o in ArtsyNeighbor.Orders.Order,
       on: o.id == br.order_id,
       where: br.buyer_id == ^buyer_id,
@@ -697,7 +733,7 @@ defmodule ArtsyNeighbor.Reviews do
   # ---------------------------------------------------------------------------
 
   def pending_reviews_of_vendor_count(user_id) do
-    cutoff = DateTime.add(DateTime.utc_now(), -@review_window_days, :day)
+    cutoff = review_window_cutoff()
 
     from(o in ArtsyNeighbor.Orders.Order,
       left_join: vr in VendorReview,
@@ -705,7 +741,8 @@ defmodule ArtsyNeighbor.Reviews do
       where: o.buyer_id == ^user_id,
       where: o.status == :completed,
       where: not is_nil(o.completed_at),
-      where: o.completed_at >= ^cutoff,
+      # still in the review window (see review_window_cutoff/0)
+      where: o.completed_at > ^cutoff,
       where: is_nil(vr.id),
       select: count(o.id)
     )
@@ -713,7 +750,7 @@ defmodule ArtsyNeighbor.Reviews do
   end
 
   def pending_reviews_of_buyer_count(user_id) do
-    cutoff = DateTime.add(DateTime.utc_now(), -@review_window_days, :day)
+    cutoff = review_window_cutoff()
 
     from(o in ArtsyNeighbor.Orders.Order,
       join: a in ArtsyNeighbor.Artists.Artist,
@@ -723,7 +760,8 @@ defmodule ArtsyNeighbor.Reviews do
       where: a.user_id == ^user_id,
       where: o.status == :completed,
       where: not is_nil(o.completed_at),
-      where: o.completed_at >= ^cutoff,
+      # still in the review window (see review_window_cutoff/0)
+      where: o.completed_at > ^cutoff,
       where: is_nil(br.id),
       select: count(o.id)
     )
@@ -752,14 +790,8 @@ defmodule ArtsyNeighbor.Reviews do
     |> MapSet.new()
   end
 
-  def order_in_review_window?(%{completed_at: nil}), do: false
-
-  def order_in_review_window?(%{completed_at: completed_at}) do
-    DateTime.diff(DateTime.utc_now(), completed_at, :day) < @review_window_days
-  end
-
   # ---------------------------------------------------------------------------
-  # Update — within 30-day edit window
+  # Update — within the edit window
   # ---------------------------------------------------------------------------
 
   def update_vendor_review(%VendorReview{} = review, attrs) do
@@ -886,56 +918,95 @@ defmodule ArtsyNeighbor.Reviews do
   end
 
   # ---------------------------------------------------------------------------
-  # Visibility and window helpers
+  # Windows (see the two limits at the top of this file)
+  #
+  # Every check of a window goes through the functions below, so they all
+  # agree on the same instant: the review window is open while "now" is
+  # before review_window_closes_at/1, and closed from that instant on; the
+  # queries use review_window_cutoff/0, which says the same thing.
   # ---------------------------------------------------------------------------
 
-  def review_visible?(vendor_review, buyer_review, order) do
-    both_submitted = review_active?(vendor_review) and review_active?(buyer_review)
-    both_submitted or window_expired?(order)
-  end
-
-  # A soft-deleted review reads as "not submitted" for visibility purposes —
-  # its content is hidden regardless of the other party's review or the
-  # window, same as if it had never been written.
-  defp review_active?(nil), do: false
-  defp review_active?(review), do: review.status == :active
+  def review_window_days, do: @review_window_days
 
   def edit_window_days, do: @edit_window_days
 
-  def within_edit_window?(review) do
-    DateTime.diff(DateTime.utc_now(), review.submitted_at, :day) <= @edit_window_days
+  @doc """
+  The moment the review window of a completed order closes:
+  `review_window_days/0` after it was completed. nil for an order that
+  isn't completed (no `completed_at`).
+  """
+  def review_window_closes_at(%{completed_at: nil}), do: nil
+
+  def review_window_closes_at(%{completed_at: completed_at}) do
+    DateTime.add(completed_at, @review_window_days, :day)
   end
 
+  @doc """
+  True while new reviews of this order can be written: it is completed,
+  and its review window hasn't closed yet.
+  """
+  def review_window_open?(order) do
+    case review_window_closes_at(order) do
+      nil -> false
+      closes_at -> DateTime.before?(DateTime.utc_now(), closes_at)
+    end
+  end
+
+  # For queries: the review window of an order completed after this
+  # moment is still open (completed_at > cutoff), and that of one
+  # completed at it or before is closed (completed_at <= cutoff). The
+  # same as review_window_open?/1, turned around:
+  # now < completed_at + window  <=>  completed_at > now - window.
+  defp review_window_cutoff do
+    DateTime.add(DateTime.utc_now(), -@review_window_days, :day)
+  end
+
+  @doc """
+  How many days are left to write a review of this order, for the pages:
+  rounded up, so on the last day it is 1, never 0 while the window is
+  still open. 0 once it has closed (or the order isn't completed).
+  """
   def days_remaining_in_window(order) do
-    if is_nil(order.completed_at) do
-      0
+    now = DateTime.utc_now()
+    closes_at = review_window_closes_at(order)
+
+    if closes_at && DateTime.before?(now, closes_at) do
+      seconds_left = DateTime.diff(closes_at, now, :second)
+      max(ceil(seconds_left / @seconds_in_a_day), 1)
     else
-      elapsed = DateTime.diff(DateTime.utc_now(), order.completed_at, :day)
-      max(@review_window_days - elapsed, 0)
+      0
     end
   end
 
-  # Returns the review status from the perspective of current_user.
-  # Used to drive the status pill on the order history page.
-  def review_status_for_order(order, vendor_review, buyer_review, current_user_id, role) do
-    expired = window_expired?(order)
-
-    my_review = if role == :buyer, do: vendor_review, else: buyer_review
-    other_review = if role == :buyer, do: buyer_review, else: vendor_review
-
-    _ = current_user_id
-
-    cond do
-      not is_nil(my_review) and not is_nil(other_review) -> :complete
-      not is_nil(my_review) and expired -> :published
-      not is_nil(my_review) -> :waiting_other_party
-      expired -> :expired
-      true -> :pending_yours
-    end
+  @doc """
+  The moment a review can no longer be changed or deleted by its writer:
+  `edit_window_days/0` after it was submitted (written, or written again
+  after being deleted).
+  """
+  def edit_window_closes_at(review) do
+    DateTime.add(review.submitted_at, @edit_window_days, :day)
   end
 
-  defp window_expired?(order) do
-    not is_nil(order.completed_at) and
-      DateTime.diff(DateTime.utc_now(), order.completed_at, :day) > @review_window_days
+  def within_edit_window?(review) do
+    DateTime.before?(DateTime.utc_now(), edit_window_closes_at(review))
+  end
+
+  @doc """
+  What the pages say when a review can no longer be changed or deleted
+  (`{:error, :edit_window_expired}`).
+  """
+  def edit_window_closed_message do
+    "Reviews can only be changed for #{@edit_window_days} days after they are written."
+  end
+
+  @doc """
+  True if the order has a review of one of its works that the buyer can
+  still change. With that, the page for reviewing the works opens even
+  after the review window has closed.
+  """
+  def any_product_review_editable?(order_id) do
+    order_id
+    |> get_product_reviews_for_order()
+    |> Enum.any?(fn review -> within_edit_window?(review) end)
   end
 end

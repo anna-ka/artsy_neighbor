@@ -38,6 +38,15 @@ defmodule ArtsyNeighbor.OrdersFixtures do
   end
 
   @doc """
+  A number of days for `complete_order/2` after which the order's review
+  window is over (`Reviews.review_window_days/0` and a few more), so
+  tests don't need changing when the window does.
+  """
+  def review_window_over_days do
+    ArtsyNeighbor.Reviews.review_window_days() + 5
+  end
+
+  @doc """
   Marks an order completed at a given number of days in the past.
   `days_ago: 0` means completed just now (inside every window).
   """

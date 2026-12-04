@@ -42,10 +42,12 @@ defmodule ArtsyNeighbor.ReviewsTest do
       assert Reviews.pending_reviews_of_vendor_count(buyer.id) == 0
     end
 
-    test "completed order older than 14 days, returns 0" do
+    test "completed order whose review window is over, returns 0" do
       buyer = user_fixture()
       artist = artist_fixture()
-      order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(20)
+
+      order_fixture(buyer_id: buyer.id, artist_id: artist.id)
+      |> complete_order(review_window_over_days())
 
       assert Reviews.pending_reviews_of_vendor_count(buyer.id) == 0
     end
@@ -103,10 +105,12 @@ defmodule ArtsyNeighbor.ReviewsTest do
       assert Reviews.pending_reviews_of_buyer_count(artist.user_id) == 0
     end
 
-    test "sale outside 14-day window, returns 0" do
+    test "sale whose review window is over, returns 0" do
       buyer = user_fixture()
       artist = artist_fixture()
-      order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(20)
+
+      order_fixture(buyer_id: buyer.id, artist_id: artist.id)
+      |> complete_order(review_window_over_days())
 
       assert Reviews.pending_reviews_of_buyer_count(artist.user_id) == 0
     end
@@ -477,17 +481,24 @@ defmodule ArtsyNeighbor.ReviewsTest do
   end
 
   # ---------------------------------------------------------------------------
-  # review_visible?/3
+  # Deleting one's own review doesn't hide the other side's again
   # ---------------------------------------------------------------------------
-  describe "review_visible?/3" do
+  describe "a deleted review still counts as written" do
     setup do
       buyer = user_fixture()
       artist = artist_fixture()
-      %{buyer: buyer, artist: artist}
+      product = product_fixture(%{artist_id: artist.id})
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(2)
+      %{buyer: buyer, artist: artist, product: product, order: order}
     end
 
-    test "both reviews submitted, window open, returns true", %{buyer: buyer, artist: artist} do
-      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(2)
+    test "vendor_review_written?/1 and buyer_review_written?/1", %{
+      buyer: buyer,
+      artist: artist,
+      order: order
+    } do
+      refute Reviews.vendor_review_written?(order.id)
+      refute Reviews.buyer_review_written?(order.id)
 
       vr =
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
@@ -499,14 +510,70 @@ defmodule ArtsyNeighbor.ReviewsTest do
           buyer_id: buyer.id
         })
 
-      assert Reviews.review_visible?(vr, br, order) == true
+      {:ok, _} = Reviews.soft_delete_vendor_review(vr)
+      {:ok, _} = Reviews.soft_delete_buyer_review(br)
+
+      assert Reviews.vendor_review_written?(order.id)
+      assert Reviews.buyer_review_written?(order.id)
     end
 
-    test "one review soft-deleted, window open, returns false even though both rows exist", %{
+    test "the buyer's review of the artist stays public when the artist deletes theirs", %{
       buyer: buyer,
-      artist: artist
+      artist: artist,
+      order: order
     } do
-      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(2)
+      vr =
+        vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
+
+      br =
+        buyer_review_fixture(%{
+          order_id: order.id,
+          reviewer_id: artist.user_id,
+          buyer_id: buyer.id
+        })
+
+      {:ok, _} = Reviews.soft_delete_buyer_review(br)
+
+      ids = Enum.map(Reviews.list_vendor_reviews_for_artist(artist.id), fn r -> r.id end)
+      assert ids == [vr.id]
+      assert Reviews.vendor_review_summary(artist.id) == %{count: 1, average: 5.0}
+    end
+
+    test "the artist's review of the buyer stays visible when the buyer deletes theirs", %{
+      buyer: buyer,
+      artist: artist,
+      order: order
+    } do
+      vr =
+        vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
+
+      br =
+        buyer_review_fixture(%{
+          order_id: order.id,
+          reviewer_id: artist.user_id,
+          buyer_id: buyer.id,
+          stars: 2
+        })
+
+      {:ok, _} = Reviews.soft_delete_vendor_review(vr)
+
+      ids = Enum.map(Reviews.list_buyer_reviews_for_user(buyer.id), fn r -> r.id end)
+      assert ids == [br.id]
+      assert Reviews.avg_rating_for_buyer(buyer.id) == 2.0
+    end
+
+    test "a review of a work stays public when either side deletes their review", %{
+      buyer: buyer,
+      artist: artist,
+      product: product,
+      order: order
+    } do
+      pr =
+        product_review_fixture(%{
+          order_id: order.id,
+          product_id: product.id,
+          reviewer_id: buyer.id
+        })
 
       vr =
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
@@ -518,42 +585,22 @@ defmodule ArtsyNeighbor.ReviewsTest do
           buyer_id: buyer.id
         })
 
-      {:ok, removed_vr} = Reviews.soft_delete_vendor_review(vr)
+      {:ok, _} = Reviews.soft_delete_vendor_review(vr)
+      {:ok, _} = Reviews.soft_delete_buyer_review(br)
 
-      assert Reviews.review_visible?(removed_vr, br, order) == false
+      ids = Enum.map(Reviews.list_product_reviews_for_product(product.id), fn r -> r.id end)
+      assert ids == [pr.id]
     end
 
-    test "only one review submitted, window open, returns false", %{buyer: buyer, artist: artist} do
-      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(2)
-
+    test "a deleted review itself is not shown", %{buyer: buyer, artist: artist, order: order} do
       vr =
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
 
-      assert Reviews.review_visible?(vr, nil, order) == false
-    end
+      buyer_review_fixture(%{order_id: order.id, reviewer_id: artist.user_id, buyer_id: buyer.id})
 
-    test "only one review submitted, window expired, returns true", %{
-      buyer: buyer,
-      artist: artist
-    } do
-      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(20)
+      {:ok, _} = Reviews.soft_delete_vendor_review(vr)
 
-      vr =
-        vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
-
-      assert Reviews.review_visible?(vr, nil, order) == true
-    end
-
-    test "neither review submitted, window expired, returns true", %{buyer: buyer, artist: artist} do
-      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(20)
-
-      assert Reviews.review_visible?(nil, nil, order) == true
-    end
-
-    test "neither review submitted, window open, returns false", %{buyer: buyer, artist: artist} do
-      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(2)
-
-      assert Reviews.review_visible?(nil, nil, order) == false
+      assert Reviews.list_vendor_reviews_for_artist(artist.id) == []
     end
   end
 
@@ -587,7 +634,10 @@ defmodule ArtsyNeighbor.ReviewsTest do
     test "only vendor submitted, window expired, is returned" do
       buyer = user_fixture()
       artist = artist_fixture()
-      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(20)
+
+      order =
+        order_fixture(buyer_id: buyer.id, artist_id: artist.id)
+        |> complete_order(review_window_over_days())
 
       vr =
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
@@ -610,11 +660,14 @@ defmodule ArtsyNeighbor.ReviewsTest do
     test "newest first, a page at a time with :limit and :offset" do
       artist = artist_fixture()
 
-      # Visible because the 14 days are over; submitted 3, 2 and 1 days ago.
+      # Visible because the review window is over; submitted 3, 2 and 1 days ago.
       [oldest, middle, newest] =
         for days_ago <- [3, 2, 1] do
           buyer = user_fixture()
-          order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(20)
+
+          order =
+            order_fixture(buyer_id: buyer.id, artist_id: artist.id)
+            |> complete_order(review_window_over_days())
 
           vendor_review_fixture(%{
             order_id: order.id,
@@ -638,43 +691,86 @@ defmodule ArtsyNeighbor.ReviewsTest do
   end
 
   # ---------------------------------------------------------------------------
-  # order_in_review_window?/1
+  # The windows: review_window_open?/1, days_remaining_in_window/1,
+  # within_edit_window?/1
   # ---------------------------------------------------------------------------
-  describe "order_in_review_window?/1" do
-    test "completed_at is nil, returns false" do
-      refute Reviews.order_in_review_window?(%{completed_at: nil})
+  describe "the review window" do
+    defp order_completed_days_ago(days) do
+      order_fixture(buyer_id: user_fixture().id, artist_id: artist_fixture().id)
+      |> complete_order(days)
     end
 
-    test "completed 1 day ago, returns true" do
-      order =
-        order_fixture(buyer_id: user_fixture().id, artist_id: artist_fixture().id)
-        |> complete_order(1)
-
-      assert Reviews.order_in_review_window?(order) == true
+    test "an order that isn't completed has no window" do
+      refute Reviews.review_window_open?(%{completed_at: nil})
+      assert Reviews.days_remaining_in_window(%{completed_at: nil}) == 0
+      assert Reviews.review_window_closes_at(%{completed_at: nil}) == nil
     end
 
-    test "completed 13 days ago, returns true" do
-      order =
-        order_fixture(buyer_id: user_fixture().id, artist_id: artist_fixture().id)
-        |> complete_order(13)
+    test "open just after completion, with the whole window left" do
+      order = order_completed_days_ago(0)
 
-      assert Reviews.order_in_review_window?(order) == true
+      assert Reviews.review_window_open?(order)
+      assert Reviews.days_remaining_in_window(order) == Reviews.review_window_days()
     end
 
-    test "completed exactly 14 days ago, returns false (boundary)" do
-      order =
-        order_fixture(buyer_id: user_fixture().id, artist_id: artist_fixture().id)
-        |> complete_order(14)
+    test "on its last day, still open, with 1 day left" do
+      order = order_completed_days_ago(Reviews.review_window_days() - 1)
 
-      assert Reviews.order_in_review_window?(order) == false
+      assert Reviews.review_window_open?(order)
+      assert Reviews.days_remaining_in_window(order) == 1
     end
 
-    test "completed 20 days ago, returns false" do
-      order =
-        order_fixture(buyer_id: user_fixture().id, artist_id: artist_fixture().id)
-        |> complete_order(20)
+    test "closed exactly when the window's days are over (boundary)" do
+      order = order_completed_days_ago(Reviews.review_window_days())
 
-      assert Reviews.order_in_review_window?(order) == false
+      refute Reviews.review_window_open?(order)
+      assert Reviews.days_remaining_in_window(order) == 0
+    end
+
+    test "the queries agree with review_window_open?/1 at the boundary" do
+      buyer = user_fixture()
+      artist = artist_fixture()
+
+      # Completed exactly the window's days ago: closed, so not pending
+      # any more, and a one-sided review is public.
+      order =
+        order_fixture(buyer_id: buyer.id, artist_id: artist.id)
+        |> complete_order(Reviews.review_window_days())
+
+      refute Reviews.review_window_open?(order)
+      assert Reviews.pending_reviews_of_vendor_count(buyer.id) == 0
+      assert Reviews.pending_reviews_of_buyer_count(artist.user_id) == 0
+
+      vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
+      assert length(Reviews.list_vendor_reviews_for_artist(artist.id)) == 1
+    end
+  end
+
+  describe "the edit window" do
+    setup do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+
+      review =
+        vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
+
+      %{review: review}
+    end
+
+    test "open on the last day", %{review: review} do
+      review = backdate_submission(review, Reviews.edit_window_days() - 1)
+      assert Reviews.within_edit_window?(review)
+    end
+
+    test "closed exactly when the window's days are over (boundary)", %{review: review} do
+      review = backdate_submission(review, Reviews.edit_window_days())
+      refute Reviews.within_edit_window?(review)
+    end
+
+    test "edit_window_closes_at/1 is the submission plus the window", %{review: review} do
+      assert Reviews.edit_window_closes_at(review) ==
+               DateTime.add(review.submitted_at, Reviews.edit_window_days(), :day)
     end
   end
 
@@ -814,7 +910,9 @@ defmodule ArtsyNeighbor.ReviewsTest do
     test "counts and averages the visible reviews only" do
       artist = artist_fixture()
 
-      for {stars, completed_days_ago} <- [{5, 20}, {4, 20}, {4, 20}, {1, 2}] do
+      over = review_window_over_days()
+
+      for {stars, completed_days_ago} <- [{5, over}, {4, over}, {4, over}, {1, 2}] do
         buyer = user_fixture()
 
         order =
@@ -829,7 +927,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
         })
       end
 
-      # The 1-star review is still in its 14 days: (5 + 4 + 4) / 3 = 4.33
+      # The 1-star review is still in its review window: (5 + 4 + 4) / 3 = 4.33
       assert Reviews.vendor_review_summary(artist.id) == %{count: 3, average: 4.3}
     end
 
@@ -847,7 +945,9 @@ defmodule ArtsyNeighbor.ReviewsTest do
       artist = artist_fixture()
       product = product_fixture(%{artist_id: artist.id})
 
-      for {stars, completed_days_ago} <- [{5, 20}, {4, 20}, {1, 2}] do
+      over = review_window_over_days()
+
+      for {stars, completed_days_ago} <- [{5, over}, {4, over}, {1, 2}] do
         buyer = user_fixture()
 
         order =
@@ -862,7 +962,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
         })
       end
 
-      # The 1-star review is still in its 14 days: (5 + 4) / 2 = 4.5
+      # The 1-star review is still in its review window: (5 + 4) / 2 = 4.5
       assert Reviews.product_review_summary(product.id) == %{count: 2, average: 4.5}
 
       reviews = Reviews.list_product_reviews_for_product(product.id)
@@ -1415,7 +1515,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
 
       # Not public yet: the artist hasn't reviewed the buyer, and the
-      # 14 days aren't over.
+      # review window isn't over.
       refute may?(stranger, "vendor_review_of", review.id)
       assert may?(artist_user, "vendor_review_of", review.id)
 

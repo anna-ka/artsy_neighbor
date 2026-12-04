@@ -8,6 +8,12 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
   #
   # Each product card is independent: the buyer can submit or edit one without
   # touching the others, and submit calls update when an existing review is present.
+  #
+  # New reviews can be written while the order's review window is open;
+  # existing ones can be changed while their own edit window is open, also
+  # after the review window has closed (see "Windows" in Reviews). Then the
+  # page opens only if there is such a review, and the cards of works without
+  # a review say the window has closed instead of showing a form.
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighborWeb.UnexpectedEvent
@@ -22,6 +28,13 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
     user = socket.assigns.current_scope.user
     days_left = Reviews.days_remaining_in_window(order)
 
+    # Load full ProductReview structs (not just IDs) so we can pre-fill
+    # the form and call update/2 on edit.
+    existing_by_product =
+      order.id
+      |> Reviews.get_product_reviews_for_order()
+      |> Map.new(fn r -> {r.product_id, r} end)
+
     cond do
       order.buyer_id != user.id ->
         {:ok,
@@ -35,20 +48,13 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
          |> put_flash(:error, "This order is not complete yet.")
          |> push_navigate(to: ~p"/messages/#{order.conversation_id}")}
 
-      days_left == 0 ->
+      days_left == 0 and not Reviews.any_product_review_editable?(order.id) ->
         {:ok,
          socket
          |> put_flash(:info, "The review window for this order has closed.")
          |> push_navigate(to: ~p"/messages/#{order.conversation_id}")}
 
       true ->
-        # Load full ProductReview structs (not just IDs) so we can pre-fill
-        # the form and call update/2 on edit.
-        existing_by_product =
-          order.id
-          |> Reviews.get_product_reviews_for_order()
-          |> Map.new(fn r -> {r.product_id, r} end)
-
         # De-duplicate by product_id: if the buyer ordered qty 2 of the same
         # product, we still only show one review card for it.
         products =
@@ -201,7 +207,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
 
       result =
         case state.existing_review do
-          nil -> Reviews.create_product_review(attrs)
+          nil -> create_if_window_open(order, attrs)
           existing -> Reviews.update_product_review(existing, attrs)
         end
 
@@ -215,8 +221,12 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
 
           {:noreply, assign(socket, :reviews, reviews)}
 
+        {:error, :review_window_closed} ->
+          {:noreply,
+           put_card_error(socket, product_id, "The review window for this order has closed.")}
+
         {:error, :edit_window_expired} ->
-          {:noreply, put_card_error(socket, product_id, "The 30-day edit window has closed.")}
+          {:noreply, put_card_error(socket, product_id, Reviews.edit_window_closed_message())}
 
         {:error, changeset} ->
           msg =
@@ -225,6 +235,22 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
 
           {:noreply, put_card_error(socket, product_id, msg)}
       end
+    end
+  end
+
+  # The review window is checked again when a new review is saved, not
+  # only when the page opened: the page may have stayed open past the
+  # window's end, or opened after it for a review that can still be
+  # changed (and a hand-made event can name a work without a review).
+  # Reviews.create_product_review/1 doesn't check it yet (NOTES, C-8
+  # commit B).
+  # Decided from the order as it is in the database now, not the copy
+  # the page loaded (the project's rule for every check).
+  defp create_if_window_open(order, attrs) do
+    if Reviews.review_window_open?(Orders.get_order!(order.id)) do
+      Reviews.create_product_review(attrs)
+    else
+      {:error, :review_window_closed}
     end
   end
 
@@ -254,9 +280,13 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
         <div>
           <p class="text-xs text-base-content/50 uppercase tracking-widest mb-2">Step 2 of 2</p>
           <h1 class="text-2xl font-bold text-base-content">Review your items</h1>
-          <p class="text-sm text-base-content/60 mt-1">
+          <p :if={@days_left > 0} class="text-sm text-base-content/60 mt-1">
             Rate each piece individually. You have {@days_left} day{if @days_left != 1, do: "s"} left.
             All fields are optional — skip any item you prefer not to review.
+          </p>
+          <p :if={@days_left == 0} class="text-sm text-base-content/60 mt-1">
+            The time for new reviews has ended, but you can still change the reviews you wrote
+            for {Reviews.edit_window_days()} days after writing them.
           </p>
         </div>
 
@@ -283,7 +313,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
                 Review submitted ✓
               </p>
             </div>
-            <%!-- Edit button — only while the 30-day edit window is open --%>
+            <%!-- Edit button — only while the review's edit window is open --%>
             <button
               :if={
                 (state.submitted and not state.editing and state.existing_review) &&
@@ -297,61 +327,66 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
             </button>
           </div>
 
-          <%= if state.submitted and not state.editing do %>
-            <p class="text-sm text-base-content/50 italic">
-              {if state.stars, do: "#{state.stars} ★ — ", else: ""}Thank you for your review!
-            </p>
-          <% else %>
-            <div>
-              <p class="text-sm font-medium text-base-content mb-2">Rating</p>
-              <div class="flex gap-1">
-                <button
-                  :for={i <- 1..5}
-                  type="button"
-                  phx-click="set_stars"
-                  phx-value-product-id={product.id}
-                  phx-value-stars={i}
-                  class={[
-                    "text-3xl transition-colors select-none leading-none",
-                    if((state.stars || 0) >= i,
-                      do: "text-warning",
-                      else: "text-base-content/20 hover:text-warning/50"
-                    )
-                  ]}
-                >
-                  ★
-                </button>
-              </div>
-              <p :if={state.stars} class="text-xs text-base-content/50 mt-1">
-                {star_label(state.stars)}
+          <%= cond do %>
+            <% state.submitted and not state.editing -> %>
+              <p class="text-sm text-base-content/50 italic">
+                {if state.stars, do: "#{state.stars} ★ — ", else: ""}Thank you for your review!
               </p>
-            </div>
-
-            <form
-              id={"product-review-form-#{product.id}"}
-              phx-submit="submit_product"
-              phx-change="form_changed"
-              class="flex flex-col gap-3"
-            >
-              <input type="hidden" name="product_id" value={product.id} />
-              <input type="hidden" name="stars" value={state.stars || ""} />
+            <% is_nil(state.existing_review) and @days_left == 0 -> %>
+              <p class="text-sm text-base-content/40 italic">
+                The review window for this order has closed.
+              </p>
+            <% true -> %>
               <div>
-                <textarea
-                  name="body"
-                  rows="3"
-                  maxlength="500"
-                  class="textarea textarea-bordered w-full text-sm resize-none"
-                  placeholder="Share your thoughts on this piece (optional)"
-                >{state.body}</textarea>
-                <p class="text-right text-xs text-base-content/40 mt-1">
-                  {String.length(state.body)}/500
+                <p class="text-sm font-medium text-base-content mb-2">Rating</p>
+                <div class="flex gap-1">
+                  <button
+                    :for={i <- 1..5}
+                    type="button"
+                    phx-click="set_stars"
+                    phx-value-product-id={product.id}
+                    phx-value-stars={i}
+                    class={[
+                      "text-3xl transition-colors select-none leading-none",
+                      if((state.stars || 0) >= i,
+                        do: "text-warning",
+                        else: "text-base-content/20 hover:text-warning/50"
+                      )
+                    ]}
+                  >
+                    ★
+                  </button>
+                </div>
+                <p :if={state.stars} class="text-xs text-base-content/50 mt-1">
+                  {star_label(state.stars)}
                 </p>
               </div>
-              <p :if={state.error} class="text-sm text-error">{state.error}</p>
-              <button type="submit" class="btn btn-primary btn-sm w-full">
-                {if state.existing_review, do: "Save changes", else: "Submit review for this item"}
-              </button>
-            </form>
+
+              <form
+                id={"product-review-form-#{product.id}"}
+                phx-submit="submit_product"
+                phx-change="form_changed"
+                class="flex flex-col gap-3"
+              >
+                <input type="hidden" name="product_id" value={product.id} />
+                <input type="hidden" name="stars" value={state.stars || ""} />
+                <div>
+                  <textarea
+                    name="body"
+                    rows="3"
+                    maxlength="500"
+                    class="textarea textarea-bordered w-full text-sm resize-none"
+                    placeholder="Share your thoughts on this piece (optional)"
+                  >{state.body}</textarea>
+                  <p class="text-right text-xs text-base-content/40 mt-1">
+                    {String.length(state.body)}/500
+                  </p>
+                </div>
+                <p :if={state.error} class="text-sm text-error">{state.error}</p>
+                <button type="submit" class="btn btn-primary btn-sm w-full">
+                  {if state.existing_review, do: "Save changes", else: "Submit review for this item"}
+                </button>
+              </form>
           <% end %>
         </div>
 

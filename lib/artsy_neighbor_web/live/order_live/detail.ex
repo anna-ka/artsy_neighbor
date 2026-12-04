@@ -1,6 +1,6 @@
 defmodule ArtsyNeighborWeb.OrderLive.Detail do
   # Buyer's view of a single order — full item list, totals, pickup details,
-  # and review status with Edit/Delete actions within the 30-day edit window.
+  # and review status with Edit/Delete actions within the review's edit window.
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighborWeb.UnexpectedEvent
@@ -27,9 +27,10 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
   # Loads or reloads all review state into assigns.
   # Called on mount and after any delete so the page is always fresh.
   defp load_reviews(socket, order) do
-    {vendor_review, product_reviews_by_product, received_review, days_left} =
+    {vendor_review, wrote_vendor_review, product_reviews_by_product, received_review, days_left} =
       if order.status == :completed do
         vr = Reviews.get_vendor_review_for_order(order.id)
+        wrote = Reviews.vendor_review_written?(order.id)
 
         prs =
           order.id
@@ -38,14 +39,17 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
 
         rr = Reviews.get_buyer_review_for_order(order.id)
         dl = Reviews.days_remaining_in_window(order)
-        {vr, prs, rr, dl}
+        {vr, wrote, prs, rr, dl}
       else
-        {nil, %{}, nil, 0}
+        {nil, false, %{}, nil, 0}
       end
 
     socket
     |> assign(:order, order)
     |> assign(:vendor_review, vendor_review)
+    # Also true after the buyer deleted their review: they have seen
+    # the vendor's review of them already, so it stays shown.
+    |> assign(:wrote_vendor_review, wrote_vendor_review)
     |> assign(:product_reviews_by_product, product_reviews_by_product)
     |> assign(:received_review, received_review)
     |> assign(:days_left, days_left)
@@ -64,8 +68,7 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
         {:noreply, assign(socket, :vendor_review, nil)}
 
       {:error, :edit_window_expired} ->
-        {:noreply,
-         put_flash(socket, :error, "The 30-day edit window for this review has closed.")}
+        {:noreply, put_flash(socket, :error, Reviews.edit_window_closed_message())}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Could not delete the review. Please try again.")}
@@ -85,8 +88,7 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
         {:noreply, assign(socket, :product_reviews_by_product, updated)}
 
       {:error, :edit_window_expired} ->
-        {:noreply,
-         put_flash(socket, :error, "The 30-day edit window for this review has closed.")}
+        {:noreply, put_flash(socket, :error, Reviews.edit_window_closed_message())}
 
       _ ->
         {:noreply, put_flash(socket, :error, "Could not delete the review. Please try again.")}
@@ -322,8 +324,10 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
               Vendor's review of you
             </h2>
 
-            <%!-- Hidden until the buyer has submitted their own vendor review (blind review pattern) --%>
-            <%= if is_nil(@vendor_review) and @days_left > 0 do %>
+            <%!-- Hidden until the buyer has written their own vendor review
+                 (blind reviews), or the review window is over. Deleting their
+                 review doesn't hide it again (Reviews.vendor_review_written?/1). --%>
+            <%= if not @wrote_vendor_review and @days_left > 0 do %>
               <p class="text-sm text-base-content/50 italic">
                 Submit your review of the vendor first — you'll be able to see their review of you once you have.
               </p>

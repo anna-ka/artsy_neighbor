@@ -447,14 +447,14 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
     |> ArtsyNeighbor.Repo.update!()
   end
 
-  # A visible review of the work: a completed order, 20 days ago (past
-  # the 14 days, so the public may see it), reviewed by a new buyer.
+  # A visible review of the work: a completed order whose review window
+  # is over (so the public may see it), reviewed by a new buyer.
   defp reviewed(product, opts) do
     buyer = ArtsyNeighbor.AccountsFixtures.user_fixture()
 
     order =
       order_fixture(buyer_id: buyer.id, artist_id: product.artist_id)
-      |> complete_order(20)
+      |> complete_order(review_window_over_days())
 
     product_review_fixture(%{
       order_id: order.id,

@@ -1296,6 +1296,36 @@ which is mechanical and done once, up front.
            - Writing a review again after deleting it counts as
              writing a new one (14 days), not as editing, so deleting
              and re-posting can't get around the 14 days.
+           - *Considered the same day and dropped:* a 30-day writing
+             window. With one window for writing and for hiding
+             (needed so the blind part holds), a one-sided review
+             would stay hidden from the public for 30 days. So:
+             14 days to write (and hidden for those 14 unless both
+             have written), 30 days from submission to edit/delete.
+           *Agreed plan (2026-12-04), two commits:*
+           - **A, the rules** (*implemented 2026-12-04, not committed
+             yet*; new tests in `review_windows_test.exs` and
+             `reviews_test.exs`; tests that meant "window over" use
+             `OrdersFixtures.review_window_over_days/0`; her
+             /code-review's 5 findings fixed: the pages check the window
+             again when a new review is saved, the vendor step goes back
+             to the order when the works page won't open, one
+             edit-window message, the closing time shown): one window function
+             (`review_window_closes_at/1`; `review_window_open?/1`,
+             `days_remaining_in_window/1` and the SQL all use it), the
+             edit window "until submitted + 30 days"; a `:removed`
+             row counts as "has written one" in the public queries and
+             on the two private order pages; the review pages let an
+             existing review be edited after the writing window;
+             unused `review_visible?/3` and `review_status_for_order/5`
+             deleted.
+           - **B, the context checks for itself:** `Reviews` takes the
+             scope first (like `Orders`/`Products`), reads the order
+             and review from the database, takes the people from the
+             scope and order, checks role / completed / windows / the
+             work is in the order; the content changeset casts only
+             `stars` and `body`; admin delete through an admin scope
+             instead of `admin: true`.
         4. **S-11 follow-up:** allow only our photo formats with
            `Vix.Vips.allow_loaders/1` (vix 0.44), see item 7.
         The audit's other open findings (S-13 to S-18, C-11, C-13,

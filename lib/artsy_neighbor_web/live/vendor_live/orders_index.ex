@@ -56,7 +56,7 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersIndex do
               <p class="text-xs text-base-content/40 mt-0.5">{format_date(order.inserted_at)}</p>
             </div>
             <div class="flex items-center gap-3 shrink-0">
-              <%= if order.status == :completed && Reviews.order_in_review_window?(order) do %>
+              <%= if order.status == :completed && Reviews.review_window_open?(order) do %>
                 <%= if order.id in @reviewed_ids do %>
                   <span class="badge badge-success badge-sm">Reviewed ✓</span>
                 <% else %>

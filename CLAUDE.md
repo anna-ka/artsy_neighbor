@@ -399,10 +399,20 @@ somewhat independently, so don't assume a status field alone tells you what's
 allowed.
 
 **Reviews** — three kinds tied to an order: vendor review, buyer review,
-per-product review, each within a 14-day window of order completion. See
-`lib/artsy_neighbor/reviews.ex`.
+per-product review. See `lib/artsy_neighbor/reviews.ex`.
+- Two windows ("Windows" in `reviews.ex`): a review can be written for 14
+  days after the order is completed (the review window; reviews stay
+  hidden from the public for the same days unless both sides have
+  written), and changed or deleted for 30 days after it was submitted
+  (the edit window, also after the review window). Every check goes
+  through `review_window_closes_at/1` / `review_window_open?/1` /
+  `within_edit_window?/1` (and the same cutoff in the queries); never
+  compare days by hand.
 - `status` — `:active` | `:removed`, default `:active`, on all three schemas.
-  Visibility checks and the per-order getters only see `:active` reviews.
+  The per-order getters only show `:active` reviews, but "has this side
+  written one?" counts a `:removed` row too
+  (`vendor_review_written?/1`, `buyer_review_written?/1`, the visibility
+  queries): deleting one's own review must not hide the other side's again.
 - `soft_delete_*_review/2` is the normal delete; `hard_delete_*_review/1` is
   the exceptional one (via `HardDelete`, cleans up flags on the review).
 - Re-submitting after a soft delete **revives** the existing `:removed` row

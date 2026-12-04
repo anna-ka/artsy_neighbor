@@ -648,11 +648,12 @@ defmodule ArtsyNeighbor.Orders do
   # rolls back a completed order.
   defp send_review_request_messages(buyer_user_id, vendor_user_id, buyer_url, vendor_url) do
     platform = ArtsyNeighbor.platform_name()
+    days = ArtsyNeighbor.Reviews.review_window_days()
 
     with {:ok, buyer_conv} <- Conversations.get_or_create_system_conversation(buyer_user_id),
          {:ok, vendor_conv} <- Conversations.get_or_create_system_conversation(vendor_user_id) do
       Conversations.post_system_message(buyer_conv, """
-      Your order is complete! You have 14 days to share your experience.
+      Your order is complete! You have #{days} days to share your experience.
 
       Leave a review of your vendor here:
       #{buyer_url}
@@ -661,7 +662,7 @@ defmodule ArtsyNeighbor.Orders do
       """)
 
       Conversations.post_system_message(vendor_conv, """
-      Your order is complete! You have 14 days to review your buyer.
+      Your order is complete! You have #{days} days to review your buyer.
 
       Leave a review of your buyer here:
       #{vendor_url}

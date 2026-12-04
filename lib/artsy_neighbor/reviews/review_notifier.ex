@@ -21,6 +21,8 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
   Includes a link to review the vendor.
   """
   def deliver_review_request_buyer(order_id, buyer_email, artist_name, review_url) do
+    days = ArtsyNeighbor.Reviews.review_window_days()
+
     deliver(
       buyer_email,
       :review_request_buyer,
@@ -34,8 +36,9 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
 
       Your order from #{artist_name} is now complete. We hope you love your new piece!
 
-      You have 14 days to leave a review of your experience. Your review helps other
-      buyers know what to expect and helps great artists get noticed.
+      You have #{days} days to leave a review of your experience. Your review
+      helps other buyers know what to expect and helps great artists get
+      noticed.
 
       Leave your review here:
       #{review_url}
@@ -54,6 +57,8 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
   Includes a link to review the buyer.
   """
   def deliver_review_request_vendor(order_id, vendor_email, buyer_name, review_url) do
+    days = ArtsyNeighbor.Reviews.review_window_days()
+
     deliver(
       vendor_email,
       :review_request_vendor,
@@ -67,8 +72,8 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
 
       Your order with #{buyer_name} is now complete. Congratulations on the sale!
 
-      You have 14 days to leave a review of your buyer. Buyer reviews help the
-      community stay safe and welcoming for everyone.
+      You have #{days} days to leave a review of your buyer. Buyer reviews
+      help the community stay safe and welcoming for everyone.
 
       Leave your review here:
       #{review_url}

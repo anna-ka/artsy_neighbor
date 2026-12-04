@@ -4,7 +4,10 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
   #
   # Supports both create and edit: if a buyer review already exists the form is
   # pre-filled with existing stars/body; submit calls update instead of create.
-  # The 30-day edit window is enforced by Reviews.update_buyer_review/2.
+  # A new review can be written while the order's review window is open; an
+  # existing one can be changed while its own edit window is open, also after
+  # the review window has closed (see "Windows" in Reviews). The edit window
+  # is also enforced by Reviews.update_buyer_review/2.
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighborWeb.UnexpectedEvent
@@ -12,6 +15,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Reviews
   alias ArtsyNeighborWeb.Params
+  import ArtsyNeighborWeb.OrderFormatters, only: [format_dt: 1]
 
   def mount(%{"id" => id}, _session, socket) do
     order = Orders.get_order!(Params.parse_id!(id))
@@ -36,14 +40,10 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
          |> put_flash(:error, "This order is not complete yet.")
          |> push_navigate(to: ~p"/vendor")}
 
-      days_left == 0 ->
-        {:ok,
-         socket
-         |> put_flash(:info, "The review window for this order has closed.")
-         |> push_navigate(to: ~p"/vendor")}
-
       # Edit mode: review exists → pre-fill the form instead of redirecting.
-      not is_nil(existing) ->
+      # Looked at before the review window, since a review can be edited
+      # after the window has closed.
+      not is_nil(existing) and Reviews.within_edit_window?(existing) ->
         {:ok,
          socket
          |> assign(:order, order)
@@ -53,6 +53,19 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
          |> assign(:body, existing.body || "")
          |> assign(:error, nil)
          |> assign(:page_title, "Edit your buyer review")}
+
+      not is_nil(existing) ->
+        {:ok,
+         socket
+         |> put_flash(:info, Reviews.edit_window_closed_message())
+         |> push_navigate(to: ~p"/vendor/orders/#{order.id}")}
+
+      # days_remaining_in_window returns 0 once the review window has closed.
+      days_left == 0 ->
+        {:ok,
+         socket
+         |> put_flash(:info, "The review window for this order has closed.")
+         |> push_navigate(to: ~p"/vendor")}
 
       true ->
         {:ok,
@@ -102,7 +115,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
 
       result =
         case socket.assigns.existing_review do
-          nil -> Reviews.create_buyer_review(attrs)
+          nil -> create_if_window_open(order, attrs)
           existing -> Reviews.update_buyer_review(existing, attrs)
         end
 
@@ -113,8 +126,11 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
            |> put_flash(:info, "Thank you — your review has been submitted.")
            |> push_navigate(to: ~p"/vendor/orders/#{order.id}")}
 
+        {:error, :review_window_closed} ->
+          {:noreply, assign(socket, :error, "The review window for this order has closed.")}
+
         {:error, :edit_window_expired} ->
-          {:noreply, assign(socket, :error, "The 30-day edit window for this review has closed.")}
+          {:noreply, assign(socket, :error, Reviews.edit_window_closed_message())}
 
         # Removed since this page opened (Reviews.create_buyer_review/1).
         {:error, :artist_removed} ->
@@ -136,6 +152,20 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
   # may hold review text.
   def handle_event(event, _params, socket) do
     UnexpectedEvent.reply(socket, __MODULE__, event)
+  end
+
+  # The review window is checked again when a new review is saved, not
+  # only when the page opened: the page may have stayed open past the
+  # window's end, and Reviews.create_buyer_review/1 doesn't check it
+  # yet (NOTES, C-8 commit B).
+  # Decided from the order as it is in the database now, not the copy
+  # the page loaded (the project's rule for every check).
+  defp create_if_window_open(order, attrs) do
+    if Reviews.review_window_open?(Orders.get_order!(order.id)) do
+      Reviews.create_buyer_review(attrs)
+    else
+      {:error, :review_window_closed}
+    end
   end
 
   defp star_label(n) do
@@ -160,7 +190,13 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
             </h1>
             <p class="text-sm text-base-content/60 mt-1">
               How was the transaction with this buyer?
-              You have {@days_left} day{if @days_left != 1, do: "s"} left to review.
+              <%= if @existing_review do %>
+                You can change this review until {format_dt(
+                  Reviews.edit_window_closes_at(@existing_review)
+                )}.
+              <% else %>
+                You have {@days_left} day{if @days_left != 1, do: "s"} left to review.
+              <% end %>
             </p>
           </div>
 

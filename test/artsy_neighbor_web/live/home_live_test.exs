@@ -164,7 +164,9 @@ defmodule ArtsyNeighborWeb.HomeLiveTest do
 
         order =
           ArtsyNeighbor.OrdersFixtures.order_fixture(buyer_id: buyer.id, artist_id: artist.id)
-          |> ArtsyNeighbor.OrdersFixtures.complete_order(20)
+          |> ArtsyNeighbor.OrdersFixtures.complete_order(
+            ArtsyNeighbor.OrdersFixtures.review_window_over_days()
+          )
 
         ArtsyNeighbor.ReviewsFixtures.vendor_review_fixture(%{
           order_id: order.id,
