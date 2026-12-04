@@ -68,12 +68,12 @@ defmodule ArtsyNeighbor.MixProject do
       {:dns_cluster, "~> 0.3"},
       {:bandit, "~> 1.5"},
       {:tidewave, "~> 0.5", only: [:dev]},
-      {:argon2_elixir, "~> 4.0"},
+      {:argon2_elixir, "~> 5.0"},
       {:tzdata, "~> 1.1"},
       # Image checking, resizing and conversion (wraps libvips through vix).
       # vix must be compiled against Homebrew's libvips so HEIC works:
       # needs VIX_COMPILATION_MODE=PLATFORM_PROVIDED_LIBVIPS (see NOTES.md).
-      {:image, "~> 0.73.0"},
+      {:image, "~> 0.75.0"},
       # Photo storage on Tigris (S3-compatible), see ArtsyNeighbor.Storage.S3.
       # sweet_xml reads S3's XML replies (e.g. the list of files to delete).
       {:ex_aws, "~> 2.7"},

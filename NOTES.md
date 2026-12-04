@@ -1171,10 +1171,21 @@ which is mechanical and done once, up front.
         own `.owner` file). Changelogs: nothing breaking for us;
         LiveView now raises on a patch to a page without
         `handle_params/3` (all our patching pages have one).
-        Still to update, no advisories (separate commit): ecto_sql
-        3.15, postgrex 0.23, gettext 1.1;
-        `argon2_elixir` 5.0 and `image` 0.75 need a change in
-        `mix.exs` (check changelogs first). Later:
+        *The rest, no advisories, done 2026-12-03 (separate commit):*
+        ecto + ecto_sql 3.15, postgrex 0.23, gettext 1.1,
+        `argon2_elixir` 5.0 and `image` 0.75 (changed in `mix.exs`),
+        which brought `vix` 0.44 and `color` 1.0; `comeonin` is gone.
+        Changelogs read: argon2 5.0 is the same code without
+        comeonin (`hash_pwd_salt`, `verify_pass`, `no_user_verify`
+        unchanged, same settings, so old password hashes still
+        work); image 0.74/0.75 changed functions we don't use
+        (`Image.exif` now says `:no_exif`, our test only expects
+        an error); ecto's `validate_length` now counts codepoints by
+        default (we already said so); ecto_sql now refuses unknown
+        column options in migrations (all ours ran again on a fresh
+        test database). `vix` 0.44 moved streaming saves onto
+        their own threads and added `Vix.Vips.allow_loaders/1`
+        (see the follow-up under S-11 below). Later:
         `mix deps.get` shows advisories every time; a regular check
         (`mix hex.audit` / `mix deps.audit` in precommit) is S-17.
      6. *DONE 2026-12-03:* **S-10, dev-only files in the Docker
@@ -1216,6 +1227,13 @@ which is mechanical and done once, up front.
         readers, libvips trusts them), so `check_format/2` stays
         needed. `vix` 0.42 has no call to block single readers, so the
         narrower "allow only our five" isn't possible from Elixir.
+        *Follow-up, noted 2026-12-03:* `vix` 0.44 (updated the same
+        day) has `Vix.Vips.allow_loaders/1`, which blocks every
+        reader except the formats given (call it once at startup).
+        That would also block GIF and the "matrix" reader, and work
+        without the environment variable. Not done yet; to decide
+        (check that the Ultra HDR `uhdrload` and HEIC readers are
+        among the allowed ones).
         libvips reads the variable when it starts, from the real
         environment: `System.put_env` doesn't reach it (it changes
         only Erlang's own copy), so on the Mac it's
