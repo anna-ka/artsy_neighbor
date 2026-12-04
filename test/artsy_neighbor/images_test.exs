@@ -4,9 +4,10 @@ defmodule ArtsyNeighbor.ImagesTest do
 
   The test photos are made here, from a site image, rather than kept
   as files in the repo: it's then clear how each one was made. The
-  only exception is the HEIC photo, which libvips can't reliably
-  write on the Mac. Test photos are never made from real phone photos
-  (they carry the GPS location of where they were taken).
+  exceptions are the HEIC photo, which libvips can't reliably write on
+  the Mac, and the Ultra HDR photo, which only libvips 8.18 or newer
+  can write (see @uhdr_fixture). Test photos are never made from real
+  phone photos (they carry the GPS location of where they were taken).
 
   Tests tagged `:heic` need a libvips that can decode HEIC; tests
   tagged `:no_heic` need one that can't. `test_helper.exs` checks which
@@ -22,6 +23,15 @@ defmodule ArtsyNeighbor.ImagesTest do
   @site_image "priv/static/images/cat-sculpture.jpg"
   # 1000 × 671 pixels, landscape, HEVC-encoded, no GPS.
   @heic_fixture "test/support/images/cat-sculpture.heic"
+  # 1487 × 998 pixels, an Ultra HDR JPEG (what newer Android phones
+  # save): an ordinary JPEG plus a gain map. Made from @site_image on
+  # the Mac (libvips 8.18.7, 2026-12-03) by brightening it 2.5 times as
+  # an HDR picture and letting libvips work out the gain map:
+  #   vips colourspace cat-sculpture.jpg lin.tif scrgb
+  #   vips linear lin.tif hdr.tif 2.5 0
+  #   vips copy hdr.tif hdr2.tif --interpretation scrgb
+  #   vips uhdrsave hdr2.tif cat-sculpture-ultra-hdr.jpg --Q 85
+  @uhdr_fixture "test/support/images/cat-sculpture-ultra-hdr.jpg"
 
   setup do
     # A fresh folder per test for the test photos, and a unique storage
@@ -66,6 +76,14 @@ defmodule ArtsyNeighbor.ImagesTest do
     Local.path_for(key <> "/" <> file_name, visibility)
   end
 
+  # Whether this libvips has an Ultra HDR reader. Vix makes one function
+  # per libvips operation, from the libvips it was compiled with, so
+  # `uhdrload` exists only where libvips has it.
+  defp ultra_hdr_reader? do
+    Code.ensure_loaded!(Vix.Vips.Operation)
+    function_exported?(Vix.Vips.Operation, :uhdrload, 2)
+  end
+
   defp metadata_field_names(path) do
     {:ok, names} = path |> Image.open!() |> Vix.Vips.Image.header_field_names()
     names
@@ -108,6 +126,61 @@ defmodule ArtsyNeighbor.ImagesTest do
     @tag :heic
     test "an iPhone HEIC photo", %{folder: folder} do
       process_and_check(@heic_fixture, folder)
+    end
+
+    test "an Ultra HDR photo (Android): the ordinary picture is kept, the gain map isn't",
+         %{folder: folder} do
+      # Where libvips reads Ultra HDR, check the test photo really
+      # carries a gain map to begin with. Elsewhere libvips sees a plain
+      # JPEG and can't show the gain map.
+      if ultra_hdr_reader?() do
+        assert {:ok, _bytes} =
+                 Vix.Vips.Image.header_value(Image.open!(@uhdr_fixture), "gainmap-data")
+      end
+
+      key = process_and_check(@uhdr_fixture, folder)
+
+      stored_files = [
+        stored_path(key, "source.webp", :private),
+        stored_path(key, "large.webp", :public),
+        stored_path(key, "medium.webp", :public),
+        stored_path(key, "thumb.webp", :public)
+      ]
+
+      for file <- stored_files do
+        leftover =
+          Enum.filter(metadata_field_names(file), fn name ->
+            String.starts_with?(name, "gainmap")
+          end)
+
+        assert leftover == [], "#{Path.basename(file)} still has #{inspect(leftover)}"
+      end
+
+      # The colours are those of the ordinary picture, i.e. what the
+      # plain JPEG reader gives, not brightened by the gain map. Only
+      # roughly equal: WebP changes the pixels a little.
+      {:ok, {plain, _flags}} = Vix.Vips.Operation.jpegload(@uhdr_fixture)
+      {:ok, plain_average} = Vix.Vips.Operation.avg(plain)
+
+      {:ok, stored_average} =
+        Vix.Vips.Operation.avg(Image.open!(stored_path(key, "source.webp", :private)))
+
+      assert_in_delta stored_average, plain_average, 1.0
+    end
+
+    test "the Ultra HDR test photo is opened as Ultra HDR where libvips can" do
+      # So the test above really goes through `uhdrload` on such a
+      # libvips (8.18 or newer, built with libultrahdr). Any other
+      # libvips opens the same file as a plain JPEG.
+      expected_loader =
+        if ultra_hdr_reader?() do
+          "uhdrload"
+        else
+          "jpegload"
+        end
+
+      assert {:ok, ^expected_loader} =
+               Vix.Vips.Image.header_value(Image.open!(@uhdr_fixture), "vips-loader")
     end
   end
 
@@ -440,8 +513,9 @@ defmodule ArtsyNeighbor.ImagesTest do
       refute Images.big_photo?("pngload", 5000, 4000)
     end
 
-    test "JPEG and WebP are never big: they're shrunk while they're read" do
+    test "JPEG, Ultra HDR and WebP are never big: read a strip at a time, or shrunk while read" do
       refute Images.big_photo?("jpegload", 8064, 6048)
+      refute Images.big_photo?("uhdrload", 8160, 6144)
       refute Images.big_photo?("webpload", 8064, 6048)
     end
   end

@@ -1372,24 +1372,6 @@ on how the test suite is organized is a good first step.
   (`UserSessionController`) doesn't show up. Fix: a clear message
   right under the field, e.g. "Please enter your email address, not
   your username." Matters for older users.
-- **Ultra HDR JPEGs are refused where libvips is 8.18 or newer** (found
-  2026-12-03, during S-11). Newer Android phones (Pixel, recent
-  Samsung) save photos as Ultra HDR: an ordinary JPEG plus a hidden
-  "gain map" for HDR screens. libvips 8.18 has a reader for these,
-  `uhdrload`, which it picks before `jpegload`; our `@allowed_loaders`
-  in `images.ex` doesn't list it, so the artist gets "We couldn't read
-  this file as a photo". Today only on the Mac (Homebrew 8.18.7); Fly
-  has 8.16.1, which reads them as plain JPEGs, so the live site
-  accepts them. It will break there once Debian's libvips reaches
-  8.18. Agreed (developer, 2026-12-03): accept them, as the next small
-  commit after S-11. To do: add `uhdrload` (treat it like a JPEG:
-  only the ordinary picture is kept, the gain map is dropped when the
-  WebP files are made), check whether it shrinks big photos while
-  reading like `jpegload` does (`big_photo?/3`, `@decoded_in_full`) and
-  that the colours come out right, and add a real Ultra HDR sample
-  photo to the tests (libvips' `uhdrsave` needs gain-map details, so a
-  phone photo, stripped of location, is easier).
-
 -* IN the conversation window between a vendor and an artist: add a note saying that to make a purchase click button in the correcponding products' webpage. or you can do it from a panel here and add a button to open a panel to choose a product from this specific artist, perhaps with search field. Should be similar to the same panel that vendors have for this purpose.
 
 ## Known limitations / deliberately deferred
@@ -1431,6 +1413,14 @@ working on the code should keep in mind.
   while only we use the site; needed before testers.
 
 ## Deferred follow-ups (small, scoped)
+
+- **Try a real Ultra HDR phone photo** (added 2026-12-03). Ultra HDR
+  photos (newer Pixel and Samsung phones) are accepted since
+  2026-12-03 (`uhdrload` in `images.ex`), but the test photo was made
+  by libvips (`uhdrsave`), not by a phone. Before testers, upload one
+  real Pixel or Samsung photo on the Mac (libvips 8.18, which reads it
+  as Ultra HDR) and check that it's accepted and its colours look
+  right. Never commit it: it carries the GPS location.
 
 - **"Show password" option on every password field** (added 2026-11-02,
   after the developer typed a long password on the live site unsure of

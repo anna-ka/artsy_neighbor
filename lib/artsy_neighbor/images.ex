@@ -56,12 +56,18 @@ defmodule ArtsyNeighbor.Images do
   #   config :artsy_neighbor, ArtsyNeighbor.Images, big_photo_pixels: 20_000_000
   @default_big_photo_pixels 20_000_000
 
-  # The formats libvips decodes in full whatever size we ask for: HEIC
-  # and AVIF (`heifload`), PNG and TIFF. JPEG and WebP it shrinks while
-  # reading, so a 48 MP JPEG costs about the same as a 12 MP one. Big
-  # PNG and TIFF files are rare (the 25 MB upload limit stops a 48 MP
-  # one: the largest PNG photo that fits is ~19 MP), but a scan saved
-  # with compression could get past it, so they count too.
+  # The formats libvips decodes in full, all at once, whatever size we
+  # ask for: HEIC and AVIF (`heifload`), PNG and TIFF. JPEG and WebP
+  # cost much less for a big photo: a JPEG libvips reads a strip at a
+  # time (it shrinks one while reading only when it's over four times
+  # @source_max_side, e.g. a very wide panorama), a WebP it shrinks
+  # while reading. So a 48 MP JPEG costs about the same as a 12 MP one.
+  # Ultra HDR photos are decoded as plain JPEGs (see @allowed_loaders),
+  # so they aren't here either. Big PNG and TIFF files are rare (the
+  # 25 MB upload limit stops a 48 MP one: the largest PNG photo that
+  # fits is ~19 MP), but a scan saved with compression could get past
+  # it, so they count too. Checked on the Mac 2026-12-03 (libvips
+  # 8.18), for 50 MP: a JPEG ~100 MB, the same photo as AVIF 1 GB.
   @decoded_in_full ~w(heifload pngload tiffload)
 
   @source_quality 95
@@ -86,7 +92,19 @@ defmodule ArtsyNeighbor.Images do
   # The libvips "loaders" we accept, i.e. the file formats. libvips can
   # read more (GIF, SVG, PDF, ...), but those are refused on purpose —
   # see the plan doc. `heifload` covers both HEIC and AVIF.
-  @allowed_loaders ~w(jpegload pngload webpload tiffload heifload)
+  #
+  # `uhdrload` is Ultra HDR, what newer Android phones (Pixel, recent
+  # Samsung) save: an ordinary JPEG plus a hidden "gain map" that makes
+  # it brighter on HDR screens. A libvips 8.18 or newer built with
+  # libultrahdr (Homebrew's is) opens these with `uhdrload`; any other
+  # (Fly has 8.16) opens them as plain JPEGs. We accept both, but always
+  # decode the pixels with the plain JPEG reader (shrink_upright/3):
+  # the pixels are exactly the same (checked 2026-12-03), it needs half
+  # the memory (`uhdrload` decodes the whole photo at once: ~230 MB
+  # against ~100 MB for 50 MP), and the newer Ultra HDR decoder never
+  # decodes the pixels of a stranger's file; it only reads the header.
+  # The gain map is never decoded.
+  @allowed_loaders ~w(jpegload pngload webpload tiffload heifload uhdrload)
 
   @msg_not_an_image "We couldn't read this file as a photo. Please upload a " <>
                       "JPEG, PNG, HEIC, WebP, TIFF or AVIF image."
@@ -327,9 +345,11 @@ defmodule ArtsyNeighbor.Images do
 
   @doc """
   Whether a photo counts as **big**: a format libvips decodes in full
-  (HEIC, AVIF, PNG, TIFF) over 20 megapixels. Those take several times
-  longer than other photos (a JPEG of any size is shrunk while it's
-  read). See `ArtsyNeighbor.Images.Limiter` for what changes for them.
+  (HEIC, AVIF, PNG, TIFF) over 20 megapixels. Those take much more
+  memory than other photos, and HEIC and AVIF several times longer too
+  (a JPEG of any size is read a strip at a time, a WebP shrunk while
+  it's read). See `ArtsyNeighbor.Images.Limiter` for what changes for
+  them.
   """
   def big_photo?(loader, width, height) do
     loader in @decoded_in_full and width * height > big_photo_pixels()
@@ -709,15 +729,15 @@ defmodule ArtsyNeighbor.Images do
   # `loader` is the file format check_format/2 found, e.g. "heifload".
   #
   # Reads the upload again from its path rather than reusing the image
-  # opened for the checks: from a path, libvips can shrink while
-  # reading (e.g. decode a big JPEG at half size straight away), which
-  # needs much less memory.
+  # opened for the checks: from a path, libvips can read a JPEG a strip
+  # at a time and shrink a WebP while reading, which needs much less
+  # memory.
   #
   # Whose fault an error is: up to and including decoding, the photo's
   # (it can't be read); once the pixels are decoded, ours (e.g. the disk
   # is full), so the artist gets "Try again" rather than "remove it".
   defp make_webp_files(tmp_path, work_dir, client_name, loader) do
-    with {:ok, upright} <- shrink_upright(tmp_path, client_name),
+    with {:ok, upright} <- shrink_upright(tmp_path, client_name, loader),
          {:ok, decoded} <- decode_into_memory(upright, client_name, loader) do
       write_all_files(decoded, work_dir, client_name)
     end
@@ -730,20 +750,42 @@ defmodule ArtsyNeighbor.Images do
   #     still look right once the colour profile is stripped.
   # It only sets up the work (see decode_into_memory/3), so an error
   # here means the file can't be read.
-  defp shrink_upright(tmp_path, client_name) do
-    case Image.thumbnail(tmp_path, @source_max_side,
-           resize: :down,
-           autorotate: true,
-           export_icc_profile: :srgb
-         ) do
-      {:ok, upright} ->
-        {:ok, upright}
-
+  #
+  # Given a path, `thumbnail` picks the reader itself. For an Ultra HDR
+  # photo we open it with the plain JPEG reader first and give
+  # `thumbnail` the opened photo (see @allowed_loaders for why). Given a
+  # photo rather than a path, `thumbnail` can't shrink while reading,
+  # which for a JPEG happens only from four times @source_max_side (far
+  # bigger than a phone photo); it still reads a strip at a time.
+  # Turning upright and the colour conversion work the same (checked
+  # 2026-12-03).
+  defp shrink_upright(tmp_path, client_name, loader) do
+    with {:ok, input} <- thumbnail_input(tmp_path, loader),
+         {:ok, upright} <-
+           Image.thumbnail(input, @source_max_side,
+             resize: :down,
+             autorotate: true,
+             export_icc_profile: :srgb
+           ) do
+      {:ok, upright}
+    else
       {:error, reason} ->
         Logger.info("Image upload #{inspect(client_name)} failed to process: #{inspect(reason)}")
         {:error, {:refused, @msg_not_an_image}}
     end
   end
+
+  # What shrink_upright/3 gives `thumbnail`: the opened photo for Ultra
+  # HDR, read by the plain JPEG reader a strip at a time (`sequential`,
+  # as `thumbnail` reads from a path); the path for everything else.
+  defp thumbnail_input(tmp_path, "uhdrload") do
+    case Vix.Vips.Operation.jpegload(tmp_path, access: :VIPS_ACCESS_SEQUENTIAL) do
+      {:ok, {image, _flags}} -> {:ok, image}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp thumbnail_input(tmp_path, _loader), do: {:ok, tmp_path}
 
   # Writes source.webp and the display sizes from the decoded photo.
   defp write_all_files(decoded, work_dir, client_name) do
