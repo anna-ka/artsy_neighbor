@@ -1251,6 +1251,44 @@ which is mechanical and done once, up front.
         same commit): `~/.zshenv`, the stricter check, the test
         decided by the variable, `rpc`, both checks always run, and
         the list of what's still read corrected.
+     8. *Agreed 2026-12-04 (her order):* audit step 7, "the rest",
+        starting with:
+        1. *DONE 2026-12-04:* **C-10:** the admin product list
+           (`Products.filter_products_all_status/1`) joined the
+           category with an inner join, so a work whose category was
+           hard-deleted was missing there (the public list uses a left
+           join). Now a left join; the list shows such a work as
+           "No category" (its row read `product.category.name`, which
+           would have crashed).
+        2. **C-9:** a conversation shows only its newest 50 events and
+           has no "show earlier messages"
+           (`list_events_before/3` and `has_events_before?/2` exist,
+           unused). Page by `(inserted_at, id)` together, since
+           `inserted_at` has one-second precision.
+        3. **C-8:** the review rules contradict each other (editing
+           window 30 vs 14 days, blind reviews, four different "day 14"
+           comparisons, the context trusting its callers).
+           *Her decisions (2026-12-04):*
+           - A review can be edited for 30 days (from when it was
+             submitted, as `within_edit_window?/1` already counts),
+             on every page. The review pages must let an existing
+             review be edited after the 14-day writing window.
+           - Editing or deleting one's own review after seeing the
+             other side's is fine: no lock.
+           - Deleting one's own review must not hide the other side's
+             again. Plan: in the visibility queries, a `:removed`
+             review still counts as "the other side has written one"
+             (soft delete keeps the row).
+           - Writing a first review stays limited to the 14 days after
+             completion; only editing gets the 30 days.
+           - Writing a review again after deleting it counts as
+             writing a new one (14 days), not as editing, so deleting
+             and re-posting can't get around the 14 days.
+        4. **S-11 follow-up:** allow only our photo formats with
+           `Vix.Vips.allow_loaders/1` (vix 0.44), see item 7.
+        The audit's other open findings (S-13 to S-18, C-11, C-13,
+        C-14, E-1 to E-5) come after these; details in the audit
+        (`docs/private/`).
 3. **Buyer + vendor features** — artist-page collections and the empty
    "Uncategorized" fix (#13), purchase history (#11), vendor tools and
    product status (#16; leaning towards leaving visible-but-`:unavailable`

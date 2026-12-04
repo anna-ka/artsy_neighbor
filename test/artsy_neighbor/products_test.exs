@@ -914,6 +914,49 @@ defmodule ArtsyNeighbor.ProductsTest do
       assert Enum.map(results, & &1.id) == [product.id]
     end
 
+    # Regression test (audit C-10): the admin list is where a work whose
+    # category was deleted gets a new one, so it must be listed there.
+    test "includes a work without a category, also when searching and sorting" do
+      category = category_fixture()
+      with_category = product_fixture(%{title: "Harbour With Category", category_id: category.id})
+
+      uncategorized =
+        product_fixture(%{title: "Harbour Without Category"})
+        |> Ecto.Changeset.change(category_id: nil)
+        |> Repo.update!()
+
+      ids = Products.filter_products_all_status(%{}) |> Enum.map(fn p -> p.id end)
+      assert uncategorized.id in ids
+
+      ids =
+        Products.filter_products_all_status(%{"search" => "Harbour"})
+        |> Enum.map(fn p -> p.id end)
+
+      assert uncategorized.id in ids
+      assert with_category.id in ids
+
+      ids =
+        Products.filter_products_all_status(%{"sort_by" => "category"})
+        |> Enum.map(fn p -> p.id end)
+
+      assert List.last(ids) == uncategorized.id
+    end
+
+    test "sorting by category orders works of one category by title" do
+      category = category_fixture()
+      zebra = product_fixture(%{title: "Zebra", category_id: category.id})
+      apple = product_fixture(%{title: "Apple", category_id: category.id})
+
+      ids =
+        Products.filter_products_all_status(%{
+          "category_id" => to_string(category.id),
+          "sort_by" => "category"
+        })
+        |> Enum.map(fn p -> p.id end)
+
+      assert ids == [apple.id, zebra.id]
+    end
+
     # Same with_search_term/1 fix as filter_products/1's own regression
     # test — a search term matching one artist's nickname must not bypass
     # an active category filter, admin view included.

@@ -90,10 +90,9 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Index do
   # product regardless, so restoring it would leave a product with an
   # unreachable seller once it's published again) or
   # {:error, :category_missing} (its category was deleted out from under
-  # it — can't actually happen from this view today, since
-  # filter_products_all_status/1 inner-joins :category, but the guard
-  # stays defensive) in addition to a changeset error — handled below with
-  # a flash for each rather than a MatchError.
+  # it; the list shows such a work as "No category", and an admin gives
+  # it a new one with Edit) in addition to a changeset error — handled
+  # below with a flash for each rather than a MatchError.
   @impl true
   def handle_event("restore", %{"id" => id}, socket) do
     case find_product(id) do
@@ -132,7 +131,7 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Index do
           put_flash(
             socket,
             :error,
-            "Could not restore \"#{product.title}\" — its category no longer exists."
+            "Could not restore \"#{product.title}\" — its category no longer exists. Give it a new category with Edit, then restore it."
           )
 
         {:error, reason} when reason in [:unauthorized, :not_found] ->
@@ -253,7 +252,11 @@ defmodule ArtsyNeighborWeb.AdminProductLive.Index do
 
             <%!-- Category --%>
             <:col :let={{_dom_id, product}} label="Category" col_class="w-32">
-              {product.category.name}
+              <%= if product.category do %>
+                {product.category.name}
+              <% else %>
+                <span class="italic">No category</span>
+              <% end %>
             </:col>
 
             <%!-- Price --%>

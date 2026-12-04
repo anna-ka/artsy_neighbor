@@ -248,12 +248,15 @@ defmodule ArtsyNeighbor.Products do
   Same as filter_products/1 but not scoped to :available — for admin use,
   so an archived/unavailable product (see soft_delete_product/2) stays visible
   and manageable in the admin product list instead of silently
-  disappearing the moment it's archived.
+  disappearing the moment it's archived. Works without a category are
+  included too (sorted last by category), as in filter_products/1.
   """
   def filter_products_all_status(filter) do
     Product
     |> join(:inner, [p], a in assoc(p, :artist), as: :artist)
-    |> join(:inner, [p], c in assoc(p, :category), as: :category)
+    # A left join, as in filter_products/1: a work whose category was
+    # deleted must stay in the admin list, the place to give it a new one.
+    |> join(:left, [p], c in assoc(p, :category), as: :category)
     |> with_category(filter["category_id"])
     |> with_artist(filter["artist"])
     |> with_search_term(filter["search"])
@@ -500,9 +503,11 @@ defmodule ArtsyNeighbor.Products do
     end
   end
 
+  # Within one category (and among the works without one, which come
+  # last), by title, then id, so the order doesn't change between loads.
   defp sort_by(query, "category") do
     if has_named_binding?(query, :category) do
-      order_by(query, [category: c], asc: c.name)
+      order_by(query, [p, category: c], asc: c.name, asc: p.title, asc: p.id)
     else
       sort_by(query, nil)
     end
@@ -628,9 +633,10 @@ defmodule ArtsyNeighbor.Products do
   so "for sale" means the same everywhere.
   """
   # A subquery, not a join — only_available/1 is composed into queries that
-  # sometimes already join :artist under their own alias (filter_products/1,
-  # filter_products_all_status/1), so adding a second join here under a
-  # fixed alias would collide. Defense in depth, independent of whatever
+  # sometimes join :artist under their own alias (filter_products/1 does),
+  # so adding a second join here under a fixed alias would collide. (The
+  # admin's filter_products_all_status/1 doesn't use it: it lists every
+  # status.) Defense in depth, independent of whatever
   # cascades an artist-status change is supposed to trigger elsewhere
   # (Artists.soft_delete_artist/1, Artists.deactivate_artist/1): even if a
   # product's own status is wrong for some reason (a write path that

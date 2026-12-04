@@ -132,6 +132,37 @@ defmodule ArtsyNeighborWeb.AdminProductFormTest do
     end
   end
 
+  describe "the product list, for a work without a category" do
+    # Audit C-10: such a work used to be missing from the list.
+    test "lists it as \"No category\"", %{conn: conn} do
+      product =
+        ArtsyNeighbor.ProductsFixtures.product_fixture(%{title: "Lonely heron"})
+        |> Ecto.Changeset.change(category_id: nil)
+        |> Repo.update!()
+
+      {:ok, _view, html} = live(conn, ~p"/admin/products")
+
+      assert html =~ "Lonely heron"
+      assert html =~ "No category"
+      assert html =~ ~p"/admin/products/#{product}/edit"
+    end
+
+    test "Restore says to give it a new category first", %{conn: conn} do
+      product = ArtsyNeighbor.ProductsFixtures.product_fixture(%{title: "Lonely heron"})
+      {:ok, _} = Products.soft_delete_product(admin_scope_fixture(), product)
+
+      Products.get_product!(product.id)
+      |> Ecto.Changeset.change(category_id: nil)
+      |> Repo.update!()
+
+      {:ok, view, _html} = live(conn, ~p"/admin/products")
+      html = render_click(view, "restore", %{"id" => to_string(product.id)})
+
+      assert html =~ "Give it a new category with Edit, then restore it."
+      assert Products.get_product!(product.id).status == :archived
+    end
+  end
+
   describe "the artist of a work" do
     test "a work whose artist isn't active can still be edited",
          %{conn: conn, category: category} do
