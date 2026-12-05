@@ -6,8 +6,8 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
   # pre-filled with existing stars/body; submit calls update instead of create.
   # A new review can be written while the order's review window is open; an
   # existing one can be changed while its own edit window is open, also after
-  # the review window has closed (see "Windows" in Reviews). The edit window
-  # is also enforced by Reviews.update_buyer_review/2.
+  # the review window has closed (see "Windows" in Reviews). Reviews checks
+  # all of it again when the review is saved (see "Who is acting" there).
   use ArtsyNeighborWeb, :live_view
 
   alias ArtsyNeighborWeb.UnexpectedEvent
@@ -60,6 +60,13 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
          |> put_flash(:info, Reviews.edit_window_closed_message())
          |> push_navigate(to: ~p"/vendor/orders/#{order.id}")}
 
+      # An admin deleted the review: it can't be written again.
+      Reviews.buyer_review_removed_by_admin?(order.id) ->
+        {:ok,
+         socket
+         |> put_flash(:info, Reviews.removed_by_admin_message())
+         |> push_navigate(to: ~p"/vendor/orders/#{order.id}")}
+
       # days_remaining_in_window returns 0 once the review window has closed.
       days_left == 0 ->
         {:ok,
@@ -103,20 +110,15 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
       {:noreply, assign(socket, :error, "Please choose a star rating before submitting.")}
     else
       order = socket.assigns.order
-      user = socket.assigns.current_scope.user
+      scope = socket.assigns.current_scope
+      attrs = %{stars: socket.assigns.stars, body: String.trim(socket.assigns.body)}
 
-      attrs = %{
-        order_id: order.id,
-        reviewer_id: user.id,
-        buyer_id: order.buyer_id,
-        stars: socket.assigns.stars,
-        body: String.trim(socket.assigns.body)
-      }
-
+      # Reviews checks everything again (who, the order, the windows),
+      # from the database: the page may have been open for a while.
       result =
         case socket.assigns.existing_review do
-          nil -> create_if_window_open(order, attrs)
-          existing -> Reviews.update_buyer_review(existing, attrs)
+          nil -> Reviews.create_buyer_review(scope, order, attrs)
+          existing -> Reviews.update_buyer_review(scope, existing, attrs)
         end
 
       case result do
@@ -132,16 +134,30 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
         {:error, :edit_window_expired} ->
           {:noreply, assign(socket, :error, Reviews.edit_window_closed_message())}
 
-        # Removed since this page opened (Reviews.create_buyer_review/1).
+        # Written meanwhile, e.g. in another tab.
+        {:error, :already_reviewed} ->
+          {:noreply, assign(socket, :error, Reviews.already_reviewed_message())}
+
+        # An admin deleted it (since this page opened); it can't be
+        # written again.
+        {:error, :removed_by_admin} ->
+          {:noreply, assign(socket, :error, Reviews.removed_by_admin_message())}
+
+        # Removed since this page opened (Reviews.create_buyer_review/3).
         {:error, :artist_removed} ->
           {:noreply, assign(socket, :error, ArtsyNeighbor.Artists.removed_message())}
 
-        {:error, changeset} ->
+        {:error, %Ecto.Changeset{} = changeset} ->
           msg =
             Ecto.Changeset.traverse_errors(changeset, fn {m, _opts} -> m end)
             |> Enum.map_join(", ", fn {f, msgs} -> "#{f} #{Enum.join(msgs, ", ")}" end)
 
           {:noreply, assign(socket, :error, msg)}
+
+        # Deleted meanwhile (another tab), or a refusal the checks in
+        # mount make unlikely.
+        {:error, _reason} ->
+          {:noreply, assign(socket, :error, "Could not save the review. Please reload the page.")}
       end
     end
   end
@@ -152,20 +168,6 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfBuyerStep do
   # may hold review text.
   def handle_event(event, _params, socket) do
     UnexpectedEvent.reply(socket, __MODULE__, event)
-  end
-
-  # The review window is checked again when a new review is saved, not
-  # only when the page opened: the page may have stayed open past the
-  # window's end, and Reviews.create_buyer_review/1 doesn't check it
-  # yet (NOTES, C-8 commit B).
-  # Decided from the order as it is in the database now, not the copy
-  # the page loaded (the project's rule for every check).
-  defp create_if_window_open(order, attrs) do
-    if Reviews.review_window_open?(Orders.get_order!(order.id)) do
-      Reviews.create_buyer_review(attrs)
-    else
-      {:error, :review_window_closed}
-    end
   end
 
   defp star_label(n) do

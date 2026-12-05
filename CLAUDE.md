@@ -173,6 +173,15 @@ doesn't cost real efficiency.
   with `ArtsyNeighborWeb.Params.parse_id/1`, never `String.to_integer`.
   `AdminProducts` refuses non-admins too. See "Who is acting" at the top
   of `lib/artsy_neighbor/products.ex`.
+- `Reviews` too: writing, changing and deleting a review take the scope
+  first and decide from the database (the order read again, the review
+  locked), never from what the page passed in. The buyer writes the
+  reviews of the vendor and of the works, the order's artist the review
+  of the buyer; who a review is by and about is set from the scope and
+  the order (the changesets cast only `stars` and `body`). An admin's
+  scope can delete any review; nobody else's can change another's. See
+  "Who is acting" at the top of `lib/artsy_neighbor/reviews.ex`. The
+  test fixtures put review rows in directly, without these rules.
 - Public queries for artists/products/categories always filter by status — see
   `Artists.filter_artists/1`, `Artists.list_artists/0`,
   `Products.only_available/1`, `Categories.list_categories/0`. There is no
@@ -413,11 +422,18 @@ per-product review. See `lib/artsy_neighbor/reviews.ex`.
   written one?" counts a `:removed` row too
   (`vendor_review_written?/1`, `buyer_review_written?/1`, the visibility
   queries): deleting one's own review must not hide the other side's again.
-- `soft_delete_*_review/2` is the normal delete; `hard_delete_*_review/1` is
-  the exceptional one (via `HardDelete`, cleans up flags on the review).
+- `soft_delete_*_review/2` (scope, review) is the normal delete, by the
+  writer within the edit window or by an admin at any time. An admin's
+  delete sets `removed_by_admin`, and such a review can't be written
+  again (`{:error, :removed_by_admin}`; the pages say "Removed by the
+  site's team"); one its writer deleted can be;
+  `hard_delete_*_review/1` is the exceptional one (no scope, console and
+  tests only; via `HardDelete`, cleans up flags on the review).
 - Re-submitting after a soft delete **revives** the existing `:removed` row
   instead of inserting a new one (the unique index on `order_id`, or
-  `order_id`+`product_id` for product reviews, would otherwise block it) — see `create_or_revive_review/3`.
+  `order_id`+`product_id` for product reviews, would otherwise block it) — see `save_new_review/3`.
+  It counts as writing a new review: the review window must be open, and
+  the edit window starts again. Never for a row with `removed_by_admin`.
 
 **User** (`lib/artsy_neighbor/accounts/user.ex`)
 - `status` — `:active` | `:suspended` | `:removed`, default `:active`;

@@ -279,7 +279,7 @@ defmodule ArtsyNeighborWeb.ArtistLiveTest do
       artist = artist_fixture()
       shown = reviewed_order(artist, body: "Shown")
       removed = reviewed_order(artist, body: "Removed")
-      {:ok, _} = ArtsyNeighbor.Reviews.soft_delete_vendor_review(removed)
+      {:ok, _} = ArtsyNeighbor.Reviews.soft_delete_vendor_review(admin_scope_fixture(), removed)
       # Completed yesterday and the artist hasn't reviewed the buyer yet
       reviewed_order(artist, body: "Too early", completed_days_ago: 1)
 

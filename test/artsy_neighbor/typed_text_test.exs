@@ -353,7 +353,7 @@ defmodule ArtsyNeighbor.TypedTextTest do
   # pages' forms already took null characters out): a message, a review
   # and a report reason. Each used to make the save crash.
   describe "saving text with a null character" do
-    import ArtsyNeighbor.AccountsFixtures, only: [user_fixture: 0]
+    import ArtsyNeighbor.AccountsFixtures, only: [user_fixture: 0, user_scope_fixture: 1]
     import ArtsyNeighbor.ArtistsFixtures, only: [artist_fixture: 0]
     import ArtsyNeighbor.OrdersFixtures, only: [order_fixture: 1, complete_order: 2]
 
@@ -381,10 +381,7 @@ defmodule ArtsyNeighbor.TypedTextTest do
       order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
 
       assert {:ok, review} =
-               Reviews.create_vendor_review(%{
-                 order_id: order.id,
-                 reviewer_id: buyer.id,
-                 artist_id: artist.id,
+               Reviews.create_vendor_review(user_scope_fixture(buyer), order, %{
                  stars: 5,
                  body: @with_null
                })

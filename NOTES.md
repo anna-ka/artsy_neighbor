@@ -1303,8 +1303,8 @@ which is mechanical and done once, up front.
              14 days to write (and hidden for those 14 unless both
              have written), 30 days from submission to edit/delete.
            *Agreed plan (2026-12-04), two commits:*
-           - **A, the rules** (*implemented 2026-12-04, not committed
-             yet*; new tests in `review_windows_test.exs` and
+           - **A, the rules** (*committed 2026-12-04, `dc8b412`*;
+             new tests in `review_windows_test.exs` and
              `reviews_test.exs`; tests that meant "window over" use
              `OrdersFixtures.review_window_over_days/0`; her
              /code-review's 5 findings fixed: the pages check the window
@@ -1319,13 +1319,41 @@ which is mechanical and done once, up front.
              existing review be edited after the writing window;
              unused `review_visible?/3` and `review_status_for_order/5`
              deleted.
-           - **B, the context checks for itself:** `Reviews` takes the
-             scope first (like `Orders`/`Products`), reads the order
-             and review from the database, takes the people from the
+           - **B, the context checks for itself** (*implemented
+             2026-12-04, not committed yet*): `Reviews` takes the
+             scope first (like `Orders`/`Products`, "Who is acting" in
+             `reviews.ex`), reads the order and review from the
+             database (the review locked), takes the people from the
              scope and order, checks role / completed / windows / the
              work is in the order; the content changeset casts only
              `stars` and `body`; admin delete through an admin scope
-             instead of `admin: true`.
+             instead of `admin: true` (an admin can delete, not write
+             or change). The pages' `create_if_window_open` helpers
+             are gone, and they show "Could not save" for a refusal
+             they don't name (e.g. a review deleted in another tab).
+             Test fixtures insert review rows directly (no rules);
+             new `OrdersFixtures.order_item_fixture/2`. Also fixed: the
+             vendor's sale page crashed on deleting a buyer review that
+             isn't there (a second click) or on an unknown event; it now
+             says "Could not delete" / "Something went wrong", like the
+             buyer's order page.
+             From her /code-review (3 findings, all fixed in the same
+             commit): (1) a writer could undo an admin's removal by
+             writing the review again within the 14 days. Now an
+             admin's delete sets `removed_by_admin` (new column on the
+             three review tables), such a review can't be written again
+             (`{:error, :removed_by_admin}`), the order pages say
+             "Removed by the site's team" and the review pages won't
+             offer a form; the reminder badge and the "Reviewed" labels
+             count it as done. (2) Two tabs writing the same review:
+             the second got "order_id you have already reviewed this
+             order"; now `{:error, :already_reviewed}` and a plain
+             message. (3) The sale page now parses its address id
+             (`Params.parse_id!/1`, 404 for "abc").
+             *Her decision (2026-12-04):* after someone deletes their
+             review, the pending-review badge and the "Pending" label
+             count the order again while its review window is open.
+             That is how it should be: they can still write one.
         4. **S-11 follow-up:** allow only our photo formats with
            `Vix.Vips.allow_loaders/1` (vix 0.44), see item 7.
         The audit's other open findings (S-13 to S-18, C-11, C-13,
@@ -1350,6 +1378,11 @@ which is mechanical and done once, up front.
    `restore_user/1` exist (console only until then: `Release`,
    `docs/deploy.md` §6); the page must pass the returned `tokens` to
    `UserAuth.disconnect_sessions/1`, as the console commands do.
+   *Added 2026-12-04 (C-8 commit B):* deleting a review as an admin
+   exists (`Reviews.soft_delete_*_review/2` with an admin's scope; it sets
+   `removed_by_admin`, so the writer can't write it again). A restore
+   button for reviews must clear `removed_by_admin` as well as set the
+   status back to `:active`.
    *Added 2026-11-27:* an admin hard delete for a conversation together
    with its orders (cascade: order items, reviews and their flags,
    messages; through `HardDelete.delete_with_flags/2`). The dev-only ✕

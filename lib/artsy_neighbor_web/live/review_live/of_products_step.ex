@@ -4,7 +4,10 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
   # or submit reviews for only some of them.
   #
   # All per-product form state lives in @reviews, a map keyed by product_id:
-  #   %{product_id => %{stars, body, submitted, editing, existing_review, error}}
+  #   %{product_id => %{stars, body, submitted, editing, existing_review,
+  #                     removed_by_admin, error}}
+  # (removed_by_admin: an admin deleted this work's review, so it can't be
+  # written again; the card says so instead of showing a form.)
   #
   # Each product card is independent: the buyer can submit or edit one without
   # touching the others, and submit calls update when an existing review is present.
@@ -69,6 +72,8 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
             }
           end)
 
+        removed_by_admin = Reviews.product_ids_removed_by_admin(order.id)
+
         reviews =
           Map.new(products, fn p ->
             existing = Map.get(existing_by_product, p.id)
@@ -80,6 +85,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
                submitted: not is_nil(existing),
                editing: false,
                existing_review: existing,
+               removed_by_admin: MapSet.member?(removed_by_admin, p.id),
                error: nil
              }}
           end)
@@ -185,7 +191,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
   # one) and updates its card.
   defp submit_product(socket, product_id, params) do
     order = socket.assigns.order
-    user = socket.assigns.current_scope.user
+    scope = socket.assigns.current_scope
     state = socket.assigns.reviews[product_id]
 
     # The hidden <input name="stars"> in the form mirrors the assign, but the
@@ -198,17 +204,18 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
       {:noreply, put_card_error(socket, product_id, "Please choose a star rating.")}
     else
       attrs = %{
-        order_id: order.id,
-        reviewer_id: user.id,
-        product_id: product_id,
         stars: stars,
         body: String.trim(Params.parse_text(params["body"]) || state.body)
       }
 
+      # Reviews checks everything again (who, the order, the windows,
+      # the work is in the order), from the database: the page may have
+      # been open for a while, or opened after the review window for a
+      # review that can still be changed.
       result =
         case state.existing_review do
-          nil -> create_if_window_open(order, attrs)
-          existing -> Reviews.update_product_review(existing, attrs)
+          nil -> Reviews.create_product_review(scope, order, product_id, attrs)
+          existing -> Reviews.update_product_review(scope, existing, attrs)
         end
 
       case result do
@@ -228,29 +235,32 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
         {:error, :edit_window_expired} ->
           {:noreply, put_card_error(socket, product_id, Reviews.edit_window_closed_message())}
 
-        {:error, changeset} ->
+        # Written meanwhile, e.g. in another tab.
+        {:error, :already_reviewed} ->
+          {:noreply, put_card_error(socket, product_id, Reviews.already_reviewed_message())}
+
+        # An admin deleted it (since this page opened, or a hand-made
+        # event); it can't be written again.
+        {:error, :removed_by_admin} ->
+          {:noreply, put_card_error(socket, product_id, Reviews.removed_by_admin_message())}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
           msg =
             Ecto.Changeset.traverse_errors(changeset, fn {m, _opts} -> m end)
             |> Enum.map_join(", ", fn {f, msgs} -> "#{f} #{Enum.join(msgs, ", ")}" end)
 
           {:noreply, put_card_error(socket, product_id, msg)}
-      end
-    end
-  end
 
-  # The review window is checked again when a new review is saved, not
-  # only when the page opened: the page may have stayed open past the
-  # window's end, or opened after it for a review that can still be
-  # changed (and a hand-made event can name a work without a review).
-  # Reviews.create_product_review/1 doesn't check it yet (NOTES, C-8
-  # commit B).
-  # Decided from the order as it is in the database now, not the copy
-  # the page loaded (the project's rule for every check).
-  defp create_if_window_open(order, attrs) do
-    if Reviews.review_window_open?(Orders.get_order!(order.id)) do
-      Reviews.create_product_review(attrs)
-    else
-      {:error, :review_window_closed}
+        # Deleted meanwhile (another tab), or a refusal the checks in
+        # mount make unlikely.
+        {:error, _reason} ->
+          {:noreply,
+           put_card_error(
+             socket,
+             product_id,
+             "Could not save the review. Please reload the page."
+           )}
+      end
     end
   end
 
@@ -331,6 +341,10 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
             <% state.submitted and not state.editing -> %>
               <p class="text-sm text-base-content/50 italic">
                 {if state.stars, do: "#{state.stars} ★ — ", else: ""}Thank you for your review!
+              </p>
+            <% is_nil(state.existing_review) and state.removed_by_admin -> %>
+              <p class="text-sm text-base-content/40 italic">
+                {Reviews.removed_by_admin_message()}
               </p>
             <% is_nil(state.existing_review) and @days_left == 0 -> %>
               <p class="text-sm text-base-content/40 italic">

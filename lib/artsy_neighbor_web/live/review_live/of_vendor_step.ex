@@ -41,7 +41,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfVendorStep do
          |> push_navigate(to: ~p"/messages/#{order.conversation_id}")}
 
       # Edit mode: review exists → pre-fill form and let the buyer update it.
-      # The edit window is also enforced by Reviews.update_vendor_review/2.
+      # Reviews.update_vendor_review/3 checks the edit window again.
       not is_nil(existing) and Reviews.within_edit_window?(existing) ->
         {:ok,
          socket
@@ -58,6 +58,13 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfVendorStep do
         {:ok,
          socket
          |> put_flash(:info, Reviews.edit_window_closed_message())
+         |> push_navigate(to: ~p"/orders/#{order.id}")}
+
+      # An admin deleted the review: it can't be written again.
+      Reviews.vendor_review_removed_by_admin?(order.id) ->
+        {:ok,
+         socket
+         |> put_flash(:info, Reviews.removed_by_admin_message())
          |> push_navigate(to: ~p"/orders/#{order.id}")}
 
       # days_remaining_in_window returns 0 once the review window has closed.
@@ -107,20 +114,15 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfVendorStep do
       {:noreply, assign(socket, :error, "Please choose a star rating before continuing.")}
     else
       order = socket.assigns.order
-      user = socket.assigns.current_scope.user
+      scope = socket.assigns.current_scope
+      attrs = %{stars: socket.assigns.stars, body: String.trim(socket.assigns.body)}
 
-      attrs = %{
-        order_id: order.id,
-        reviewer_id: user.id,
-        artist_id: order.artist_id,
-        stars: socket.assigns.stars,
-        body: String.trim(socket.assigns.body)
-      }
-
+      # Reviews checks everything again (who, the order, the windows),
+      # from the database: the page may have been open for a while.
       result =
         case socket.assigns.existing_review do
-          nil -> create_if_window_open(order, attrs)
-          existing -> Reviews.update_vendor_review(existing, attrs)
+          nil -> Reviews.create_vendor_review(scope, order, attrs)
+          existing -> Reviews.update_vendor_review(scope, existing, attrs)
         end
 
       case result do
@@ -136,12 +138,26 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfVendorStep do
         {:error, :edit_window_expired} ->
           {:noreply, assign(socket, :error, Reviews.edit_window_closed_message())}
 
-        {:error, changeset} ->
+        # Written meanwhile, e.g. in another tab.
+        {:error, :already_reviewed} ->
+          {:noreply, assign(socket, :error, Reviews.already_reviewed_message())}
+
+        # An admin deleted it (since this page opened); it can't be
+        # written again.
+        {:error, :removed_by_admin} ->
+          {:noreply, assign(socket, :error, Reviews.removed_by_admin_message())}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
           msg =
             Ecto.Changeset.traverse_errors(changeset, fn {m, _opts} -> m end)
             |> Enum.map_join(", ", fn {f, msgs} -> "#{f} #{Enum.join(msgs, ", ")}" end)
 
           {:noreply, assign(socket, :error, msg)}
+
+        # Deleted meanwhile (another tab), or a refusal the checks in
+        # mount make unlikely.
+        {:error, _reason} ->
+          {:noreply, assign(socket, :error, "Could not save the review. Please reload the page.")}
       end
     end
   end
@@ -152,20 +168,6 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfVendorStep do
   # may hold review text.
   def handle_event(event, _params, socket) do
     UnexpectedEvent.reply(socket, __MODULE__, event)
-  end
-
-  # The review window is checked again when a new review is saved, not
-  # only when the page opened: the page may have stayed open past the
-  # window's end, and Reviews.create_vendor_review/1 doesn't check it
-  # yet (NOTES, C-8 commit B).
-  # Decided from the order as it is in the database now, not the copy
-  # the page loaded (the project's rule for every check).
-  defp create_if_window_open(order, attrs) do
-    if Reviews.review_window_open?(Orders.get_order!(order.id)) do
-      Reviews.create_vendor_review(attrs)
-    else
-      {:error, :review_window_closed}
-    end
   end
 
   # The page for reviewing the works opens while the review window is

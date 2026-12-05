@@ -5,33 +5,60 @@ defmodule ArtsyNeighbor.ReviewsFixtures do
 
   alias ArtsyNeighbor.Repo
   alias ArtsyNeighbor.Reviews
+  alias ArtsyNeighbor.Reviews.BuyerReview
+  alias ArtsyNeighbor.Reviews.ProductReview
+  alias ArtsyNeighbor.Reviews.VendorReview
+
+  # The review fixtures put a review in the database directly, without
+  # the rules of the Reviews context (who may write it, the order is
+  # completed, the review window is open, the work is in the order), so
+  # tests can set up any situation, e.g. a review of an order whose
+  # window has long closed. The rules have their own tests, which call
+  # the Reviews functions themselves. Give the ids of the order and of
+  # the people/work, e.g.
+  # `%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id}`;
+  # `stars` and `body` have defaults.
 
   def vendor_review_fixture(attrs \\ %{}) do
-    {:ok, review} =
-      attrs
-      |> Enum.into(%{stars: 5, body: "Great vendor!"})
-      |> Reviews.create_vendor_review()
+    attrs = Enum.into(attrs, %{stars: 5, body: "Great vendor!"})
 
-    review
+    %VendorReview{
+      order_id: attrs[:order_id],
+      reviewer_id: attrs[:reviewer_id],
+      artist_id: attrs[:artist_id],
+      submitted_at: now()
+    }
+    |> VendorReview.changeset(attrs)
+    |> Repo.insert!()
   end
 
   def buyer_review_fixture(attrs \\ %{}) do
-    {:ok, review} =
-      attrs
-      |> Enum.into(%{stars: 5, body: "Great buyer!"})
-      |> Reviews.create_buyer_review()
+    attrs = Enum.into(attrs, %{stars: 5, body: "Great buyer!"})
 
-    review
+    %BuyerReview{
+      order_id: attrs[:order_id],
+      reviewer_id: attrs[:reviewer_id],
+      buyer_id: attrs[:buyer_id],
+      submitted_at: now()
+    }
+    |> BuyerReview.changeset(attrs)
+    |> Repo.insert!()
   end
 
   def product_review_fixture(attrs \\ %{}) do
-    {:ok, review} =
-      attrs
-      |> Enum.into(%{stars: 5, body: "Great product!"})
-      |> Reviews.create_product_review()
+    attrs = Enum.into(attrs, %{stars: 5, body: "Great product!"})
 
-    review
+    %ProductReview{
+      order_id: attrs[:order_id],
+      reviewer_id: attrs[:reviewer_id],
+      product_id: attrs[:product_id],
+      submitted_at: now()
+    }
+    |> ProductReview.changeset(attrs)
+    |> Repo.insert!()
   end
+
+  defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
 
   def flag_fixture(attrs \\ %{}) do
     {:ok, flag} =

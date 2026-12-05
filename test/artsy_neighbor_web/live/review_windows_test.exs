@@ -136,6 +136,25 @@ defmodule ArtsyNeighborWeb.ReviewWindowsTest do
       refute Reviews.vendor_review_written?(sale.order.id)
     end
 
+    # Audit C-8 commit B's code review: it used to show the raw field
+    # name ("order_id you have already reviewed this order").
+    test "a second tab writing the same review gets a plain message", %{conn: conn} do
+      sale = completed_order(1)
+      conn = log_in_user(conn, sale.buyer)
+      {:ok, tab_a, _html} = live(conn, ~p"/orders/#{sale.order.id}/review/vendor")
+      {:ok, tab_b, _html} = live(conn, ~p"/orders/#{sale.order.id}/review/vendor")
+
+      render_click(tab_a, "set_stars", %{"stars" => "5"})
+      render_submit(tab_a, "submit", %{})
+
+      render_click(tab_b, "set_stars", %{"stars" => "1"})
+      html = render_submit(tab_b, "submit", %{})
+
+      assert html =~ "You have already written this review"
+      refute html =~ "order_id"
+      assert Reviews.get_vendor_review_for_order(sale.order.id).stars == 5
+    end
+
     test "with no review, the page is closed after the review window", %{conn: conn} do
       sale = completed_order(review_window_over_days())
 
@@ -342,6 +361,74 @@ defmodule ArtsyNeighborWeb.ReviewWindowsTest do
 
       assert html =~ "Great heron"
       refute html =~ "Submit your review of the buyer first"
+    end
+  end
+
+  # C-8 commit B's code review: a review an admin deleted can't be
+  # written again, and the pages say so instead of offering a form.
+  describe "a review an admin deleted" do
+    defp remove_as_admin(review, delete_fun) do
+      {:ok, removed} = delete_fun.(admin_scope_fixture(), review)
+      removed
+    end
+
+    test "the buyer's review of the vendor: the order page says so, the review page won't open",
+         %{conn: conn} do
+      sale = completed_order(1)
+      sale |> review_of_vendor() |> remove_as_admin(&Reviews.soft_delete_vendor_review/2)
+      conn = log_in_user(conn, sale.buyer)
+
+      {:ok, _view, html} = live(conn, ~p"/orders/#{sale.order.id}")
+      assert html =~ "Removed by the site&#39;s team"
+      refute html =~ "Leave a review"
+
+      assert {:error, {:live_redirect, %{to: to, flash: %{"info" => message}}}} =
+               live(conn, ~p"/orders/#{sale.order.id}/review/vendor")
+
+      assert to == ~p"/orders/#{sale.order.id}"
+      assert message =~ "removed by the site's team"
+    end
+
+    test "the vendor's review of the buyer: the sale page says so, the review page won't open",
+         %{conn: conn} do
+      sale = completed_order(1)
+      sale |> review_of_buyer() |> remove_as_admin(&Reviews.soft_delete_buyer_review/2)
+      conn = log_in_user(conn, sale.vendor)
+
+      {:ok, _view, html} = live(conn, ~p"/vendor/orders/#{sale.order.id}")
+      assert html =~ "Removed by the site&#39;s team"
+      refute html =~ "Leave a review"
+
+      assert {:error, {:live_redirect, %{to: to, flash: %{"info" => message}}}} =
+               live(conn, ~p"/vendor/orders/#{sale.order.id}/review/buyer")
+
+      assert to == ~p"/vendor/orders/#{sale.order.id}"
+      assert message =~ "removed by the site's team"
+    end
+
+    test "a review of a work: its card says so, the other work can still be reviewed",
+         %{conn: conn} do
+      sale = completed_order(1)
+
+      product_review_fixture(%{
+        order_id: sale.order.id,
+        reviewer_id: sale.buyer.id,
+        product_id: sale.product.id
+      })
+      |> remove_as_admin(&Reviews.soft_delete_product_review/2)
+
+      conn = log_in_user(conn, sale.buyer)
+
+      {:ok, view, html} = live(conn, ~p"/orders/#{sale.order.id}/review/products")
+      assert html =~ "removed by the site&#39;s team"
+      refute has_element?(view, "#product-review-form-#{sale.product.id}")
+      assert has_element?(view, "#product-review-form-#{sale.other_product.id}")
+
+      # A hand-made event for it is refused too.
+      render_click(view, "set_stars", %{"product-id" => "#{sale.product.id}", "stars" => "5"})
+
+      render_submit(view, "submit_product", %{"product_id" => "#{sale.product.id}"})
+      assert Reviews.get_product_reviews_for_order(sale.order.id) == []
     end
   end
 end

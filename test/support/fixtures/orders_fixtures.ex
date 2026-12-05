@@ -8,6 +8,7 @@ defmodule ArtsyNeighbor.OrdersFixtures do
 
   alias ArtsyNeighbor.Repo
   alias ArtsyNeighbor.Orders.Order
+  alias ArtsyNeighbor.Orders.OrderItem
   alias ArtsyNeighbor.Conversations
 
   import ArtsyNeighbor.AccountsFixtures
@@ -59,5 +60,21 @@ defmodule ArtsyNeighbor.OrdersFixtures do
     order
     |> Order.changeset(%{status: :completed, completed_at: completed_at})
     |> Repo.update!()
+  end
+
+  @doc """
+  Puts one of `product` into `order` (directly, like `order_fixture/1`),
+  at its price.
+  """
+  def order_item_fixture(%Order{} = order, product) do
+    %OrderItem{}
+    |> OrderItem.changeset(%{
+      order_id: order.id,
+      product_id: product.id,
+      quantity: 1,
+      unit_price: product.price,
+      product_title: product.title
+    })
+    |> Repo.insert!()
   end
 end

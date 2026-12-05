@@ -283,7 +283,7 @@ defmodule ArtsyNeighborWeb.UserAuth do
         buyer = ArtsyNeighbor.Reviews.pending_reviews_of_vendor_count(user_id)
 
         # A removed artist can't write reviews of buyers any more
-        # (Reviews.create_buyer_review/1), so nothing is waiting for them.
+        # (Reviews.create_buyer_review/3), so nothing is waiting for them.
         vendor =
           if current_scope.artist && not removed_artist?(current_scope),
             do: ArtsyNeighbor.Reviews.pending_reviews_of_buyer_count(user_id),

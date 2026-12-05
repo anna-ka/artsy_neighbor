@@ -241,6 +241,23 @@ defmodule ArtsyNeighborWeb.ForgedEventsTest do
     end
   end
 
+  describe "the vendor's sale page" do
+    test "deleting a buyer review when there is none says it couldn't; unknown events don't crash",
+         %{conn: conn} do
+      %{order: order, vendor: vendor} = completed_order()
+      {:ok, view, _html} = live(log_in_user(conn, vendor), ~p"/vendor/orders/#{order.id}")
+
+      assert render_click(view, "delete_buyer_review", %{}) =~ "Could not delete the review"
+
+      log =
+        capture_log(fn ->
+          assert render_click(view, "no_such_event", %{}) =~ "Something went wrong"
+        end)
+
+      assert log =~ "unexpected event \"no_such_event\""
+    end
+  end
+
   describe "the admin artist form" do
     test "photo buttons with a bad or foreign photo id change nothing", %{conn: conn} do
       artist = artist_fixture()
@@ -350,7 +367,14 @@ defmodule ArtsyNeighborWeb.ForgedEventsTest do
         assert_error_sent 404, fn -> get(buyer_conn, path) end
       end
 
-      assert_error_sent 404, fn -> get(vendor_conn, "/vendor/orders/#{@huge_id}/review/buyer") end
+      for path <- [
+            "/vendor/orders/#{@huge_id}",
+            "/vendor/orders/abc",
+            "/vendor/orders/#{@huge_id}/review/buyer"
+          ] do
+        assert_error_sent 404, fn -> get(vendor_conn, path) end
+      end
+
       assert_error_sent 404, fn -> get(log_in_admin(conn), "/admin/artists/#{@huge_id}/edit") end
     end
   end

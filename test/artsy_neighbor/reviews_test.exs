@@ -126,9 +126,10 @@ defmodule ArtsyNeighbor.ReviewsTest do
   end
 
   # ---------------------------------------------------------------------------
-  # update_*/2 and soft_delete_*/2 — 30-day edit window
+  # update_*/3 and soft_delete_*/2 — the writer, within the 30-day edit
+  # window; an admin can delete at any time
   # ---------------------------------------------------------------------------
-  describe "update_vendor_review/2 and soft_delete_vendor_review/2 edit window" do
+  describe "update_vendor_review/3 and soft_delete_vendor_review/2" do
     setup do
       buyer = user_fixture()
       artist = artist_fixture()
@@ -137,40 +138,106 @@ defmodule ArtsyNeighbor.ReviewsTest do
       review =
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
 
-      %{review: review}
+      %{review: review, writer: user_scope_fixture(buyer), artist: artist}
     end
 
-    test "update within 30 days succeeds", %{review: review} do
-      assert {:ok, updated} = Reviews.update_vendor_review(review, %{stars: 3})
+    test "update within 30 days succeeds", %{review: review, writer: writer} do
+      assert {:ok, updated} = Reviews.update_vendor_review(writer, review, %{stars: 3})
       assert updated.stars == 3
     end
 
-    test "update after 30 days is refused", %{review: review} do
+    test "update after 30 days is refused", %{review: review, writer: writer} do
       review = backdate_submission(review, 31)
-      assert Reviews.update_vendor_review(review, %{stars: 3}) == {:error, :edit_window_expired}
+
+      assert Reviews.update_vendor_review(writer, review, %{stars: 3}) ==
+               {:error, :edit_window_expired}
     end
 
     test "soft delete within 30 days succeeds and sets status to :removed, not a real delete", %{
-      review: review
+      review: review,
+      writer: writer
     } do
-      assert {:ok, removed} = Reviews.soft_delete_vendor_review(review)
+      assert {:ok, removed} = Reviews.soft_delete_vendor_review(writer, review)
       assert removed.status == :removed
       assert Repo.get(VendorReview, review.id)
     end
 
-    test "soft delete after 30 days is refused", %{review: review} do
+    test "soft delete after 30 days is refused", %{review: review, writer: writer} do
       review = backdate_submission(review, 31)
-      assert Reviews.soft_delete_vendor_review(review) == {:error, :edit_window_expired}
+      assert Reviews.soft_delete_vendor_review(writer, review) == {:error, :edit_window_expired}
     end
 
-    test "soft delete after 30 days with admin: true overrides the window", %{review: review} do
+    test "an admin can delete it after 30 days, but not change it", %{review: review} do
       review = backdate_submission(review, 31)
-      assert {:ok, removed} = Reviews.soft_delete_vendor_review(review, admin: true)
+      admin = admin_scope_fixture()
+
+      assert Reviews.update_vendor_review(admin, review, %{stars: 1}) == {:error, :unauthorized}
+      assert {:ok, removed} = Reviews.soft_delete_vendor_review(admin, review)
       assert removed.status == :removed
+    end
+
+    test "the artist and anyone else can't change or delete it", %{
+      review: review,
+      artist: artist
+    } do
+      for scope <- [artist_scope_fixture(artist), user_scope_fixture(), nil] do
+        assert Reviews.update_vendor_review(scope, review, %{stars: 1}) ==
+                 {:error, :unauthorized}
+
+        assert Reviews.soft_delete_vendor_review(scope, review) == {:error, :unauthorized}
+      end
+
+      assert Repo.get!(VendorReview, review.id).stars == 5
+    end
+
+    test "decides from the database, not the review the page passed in", %{
+      review: review,
+      writer: writer
+    } do
+      # The page loaded the review while it could still be changed.
+      backdate_submission(review, 31)
+
+      assert Reviews.update_vendor_review(writer, review, %{stars: 1}) ==
+               {:error, :edit_window_expired}
+    end
+
+    test "a review deleted meanwhile (another tab) can't be changed or deleted again", %{
+      review: review,
+      writer: writer
+    } do
+      {:ok, _} = Reviews.soft_delete_vendor_review(writer, review)
+
+      assert Reviews.update_vendor_review(writer, review, %{stars: 1}) == {:error, :not_found}
+      assert Reviews.soft_delete_vendor_review(writer, review) == {:error, :not_found}
+    end
+
+    test "only stars and body are changed, whatever else is sent", %{
+      review: review,
+      writer: writer
+    } do
+      other_order = order_fixture() |> complete_order(1)
+
+      assert {:ok, updated} =
+               Reviews.update_vendor_review(writer, review, %{
+                 stars: 2,
+                 body: "Changed",
+                 order_id: other_order.id,
+                 artist_id: other_order.artist_id,
+                 reviewer_id: other_order.buyer_id,
+                 submitted_at: ~U[2030-01-01 00:00:00Z],
+                 status: :removed
+               })
+
+      assert {updated.stars, updated.body} == {2, "Changed"}
+      assert updated.order_id == review.order_id
+      assert updated.artist_id == review.artist_id
+      assert updated.reviewer_id == review.reviewer_id
+      assert updated.submitted_at == review.submitted_at
+      assert updated.status == :active
     end
   end
 
-  describe "update_buyer_review/2 and soft_delete_buyer_review/2 edit window" do
+  describe "update_buyer_review/3 and soft_delete_buyer_review/2" do
     setup do
       buyer = user_fixture()
       artist = artist_fixture()
@@ -183,40 +250,67 @@ defmodule ArtsyNeighbor.ReviewsTest do
           buyer_id: buyer.id
         })
 
-      %{review: review}
+      %{review: review, writer: artist_scope_fixture(artist), buyer: buyer}
     end
 
-    test "update within 30 days succeeds", %{review: review} do
-      assert {:ok, updated} = Reviews.update_buyer_review(review, %{stars: 3})
+    test "update within 30 days succeeds", %{review: review, writer: writer} do
+      assert {:ok, updated} = Reviews.update_buyer_review(writer, review, %{stars: 3})
       assert updated.stars == 3
     end
 
-    test "update after 30 days is refused", %{review: review} do
+    test "update after 30 days is refused", %{review: review, writer: writer} do
       review = backdate_submission(review, 31)
-      assert Reviews.update_buyer_review(review, %{stars: 3}) == {:error, :edit_window_expired}
+
+      assert Reviews.update_buyer_review(writer, review, %{stars: 3}) ==
+               {:error, :edit_window_expired}
     end
 
     test "soft delete within 30 days succeeds and sets status to :removed, not a real delete", %{
-      review: review
+      review: review,
+      writer: writer
     } do
-      assert {:ok, removed} = Reviews.soft_delete_buyer_review(review)
+      assert {:ok, removed} = Reviews.soft_delete_buyer_review(writer, review)
       assert removed.status == :removed
       assert Repo.get(BuyerReview, review.id)
     end
 
-    test "soft delete after 30 days is refused", %{review: review} do
+    test "soft delete after 30 days is refused", %{review: review, writer: writer} do
       review = backdate_submission(review, 31)
-      assert Reviews.soft_delete_buyer_review(review) == {:error, :edit_window_expired}
+      assert Reviews.soft_delete_buyer_review(writer, review) == {:error, :edit_window_expired}
     end
 
-    test "soft delete after 30 days with admin: true overrides the window", %{review: review} do
+    test "an admin can delete it after 30 days, but not change it", %{review: review} do
       review = backdate_submission(review, 31)
-      assert {:ok, removed} = Reviews.soft_delete_buyer_review(review, admin: true)
+      admin = admin_scope_fixture()
+
+      assert Reviews.update_buyer_review(admin, review, %{stars: 1}) == {:error, :unauthorized}
+      assert {:ok, removed} = Reviews.soft_delete_buyer_review(admin, review)
       assert removed.status == :removed
+    end
+
+    test "the buyer, another artist and anyone else can't change or delete it", %{
+      review: review,
+      buyer: buyer
+    } do
+      scopes = [
+        user_scope_fixture(buyer),
+        artist_scope_fixture(artist_fixture()),
+        user_scope_fixture(),
+        nil
+      ]
+
+      for scope <- scopes do
+        assert Reviews.update_buyer_review(scope, review, %{stars: 1}) ==
+                 {:error, :unauthorized}
+
+        assert Reviews.soft_delete_buyer_review(scope, review) == {:error, :unauthorized}
+      end
+
+      assert Repo.get!(BuyerReview, review.id).stars == 5
     end
   end
 
-  describe "update_product_review/2 and soft_delete_product_review/2 edit window" do
+  describe "update_product_review/3 and soft_delete_product_review/2" do
     setup do
       buyer = user_fixture()
       artist = artist_fixture()
@@ -230,36 +324,56 @@ defmodule ArtsyNeighbor.ReviewsTest do
           product_id: product.id
         })
 
-      %{review: review}
+      %{review: review, writer: user_scope_fixture(buyer), artist: artist}
     end
 
-    test "update within 30 days succeeds", %{review: review} do
-      assert {:ok, updated} = Reviews.update_product_review(review, %{stars: 3})
+    test "update within 30 days succeeds", %{review: review, writer: writer} do
+      assert {:ok, updated} = Reviews.update_product_review(writer, review, %{stars: 3})
       assert updated.stars == 3
     end
 
-    test "update after 30 days is refused", %{review: review} do
+    test "update after 30 days is refused", %{review: review, writer: writer} do
       review = backdate_submission(review, 31)
-      assert Reviews.update_product_review(review, %{stars: 3}) == {:error, :edit_window_expired}
+
+      assert Reviews.update_product_review(writer, review, %{stars: 3}) ==
+               {:error, :edit_window_expired}
     end
 
     test "soft delete within 30 days succeeds and sets status to :removed, not a real delete", %{
-      review: review
+      review: review,
+      writer: writer
     } do
-      assert {:ok, removed} = Reviews.soft_delete_product_review(review)
+      assert {:ok, removed} = Reviews.soft_delete_product_review(writer, review)
       assert removed.status == :removed
       assert Repo.get(ProductReview, review.id)
     end
 
-    test "soft delete after 30 days is refused", %{review: review} do
+    test "soft delete after 30 days is refused", %{review: review, writer: writer} do
       review = backdate_submission(review, 31)
-      assert Reviews.soft_delete_product_review(review) == {:error, :edit_window_expired}
+      assert Reviews.soft_delete_product_review(writer, review) == {:error, :edit_window_expired}
     end
 
-    test "soft delete after 30 days with admin: true overrides the window", %{review: review} do
+    test "an admin can delete it after 30 days, but not change it", %{review: review} do
       review = backdate_submission(review, 31)
-      assert {:ok, removed} = Reviews.soft_delete_product_review(review, admin: true)
+      admin = admin_scope_fixture()
+
+      assert Reviews.update_product_review(admin, review, %{stars: 1}) == {:error, :unauthorized}
+      assert {:ok, removed} = Reviews.soft_delete_product_review(admin, review)
       assert removed.status == :removed
+    end
+
+    test "the artist and anyone else can't change or delete it", %{
+      review: review,
+      artist: artist
+    } do
+      for scope <- [artist_scope_fixture(artist), user_scope_fixture(), nil] do
+        assert Reviews.update_product_review(scope, review, %{stars: 1}) ==
+                 {:error, :unauthorized}
+
+        assert Reviews.soft_delete_product_review(scope, review) == {:error, :unauthorized}
+      end
+
+      assert Repo.get!(ProductReview, review.id).stars == 5
     end
   end
 
@@ -408,11 +522,11 @@ defmodule ArtsyNeighbor.ReviewsTest do
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
 
       assert Reviews.get_vendor_review_for_order(order.id).id == review.id
-      {:ok, _} = Reviews.soft_delete_vendor_review(review)
+      {:ok, _} = Reviews.soft_delete_vendor_review(user_scope_fixture(buyer), review)
       assert Reviews.get_vendor_review_for_order(order.id) == nil
     end
 
-    test "create_vendor_review/1 revives a soft-deleted row instead of inserting a new one" do
+    test "create_vendor_review/3 revives a soft-deleted row instead of inserting a new one" do
       buyer = user_fixture()
       artist = artist_fixture()
       order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
@@ -420,13 +534,11 @@ defmodule ArtsyNeighbor.ReviewsTest do
       review =
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
 
-      {:ok, _} = Reviews.soft_delete_vendor_review(review)
+      review = backdate_submission(review, 1)
+      {:ok, _} = Reviews.soft_delete_vendor_review(user_scope_fixture(buyer), review)
 
       assert {:ok, revived} =
-               Reviews.create_vendor_review(%{
-                 order_id: order.id,
-                 reviewer_id: buyer.id,
-                 artist_id: artist.id,
+               Reviews.create_vendor_review(user_scope_fixture(buyer), order, %{
                  stars: 2,
                  body: "actually it was fine"
                })
@@ -434,14 +546,17 @@ defmodule ArtsyNeighbor.ReviewsTest do
       assert revived.id == review.id
       assert revived.status == :active
       assert revived.stars == 2
+      # Written again: its edit window starts again.
+      assert DateTime.after?(revived.submitted_at, review.submitted_at)
       assert Repo.aggregate(VendorReview, :count, :id) == 1
     end
 
-    test "create_product_review/1 revives a soft-deleted row for the same order+product" do
+    test "create_product_review/4 revives a soft-deleted row for the same order+product" do
       buyer = user_fixture()
       artist = artist_fixture()
       product = product_fixture(artist_id: artist.id)
       order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+      order_item_fixture(order, product)
 
       review =
         product_review_fixture(%{
@@ -450,13 +565,10 @@ defmodule ArtsyNeighbor.ReviewsTest do
           product_id: product.id
         })
 
-      {:ok, _} = Reviews.soft_delete_product_review(review)
+      {:ok, _} = Reviews.soft_delete_product_review(user_scope_fixture(buyer), review)
 
       assert {:ok, revived} =
-               Reviews.create_product_review(%{
-                 order_id: order.id,
-                 reviewer_id: buyer.id,
-                 product_id: product.id,
+               Reviews.create_product_review(user_scope_fixture(buyer), order, product.id, %{
                  stars: 4,
                  body: "changed my mind"
                })
@@ -475,7 +587,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
         vendor_review_fixture(%{order_id: order.id, reviewer_id: buyer.id, artist_id: artist.id})
 
       assert MapSet.member?(Reviews.reviewed_order_ids_as_buyer(buyer.id), order.id)
-      {:ok, _} = Reviews.soft_delete_vendor_review(review)
+      {:ok, _} = Reviews.soft_delete_vendor_review(user_scope_fixture(buyer), review)
       refute MapSet.member?(Reviews.reviewed_order_ids_as_buyer(buyer.id), order.id)
     end
   end
@@ -510,8 +622,8 @@ defmodule ArtsyNeighbor.ReviewsTest do
           buyer_id: buyer.id
         })
 
-      {:ok, _} = Reviews.soft_delete_vendor_review(vr)
-      {:ok, _} = Reviews.soft_delete_buyer_review(br)
+      {:ok, _} = Reviews.soft_delete_vendor_review(user_scope_fixture(buyer), vr)
+      {:ok, _} = Reviews.soft_delete_buyer_review(artist_scope_fixture(artist), br)
 
       assert Reviews.vendor_review_written?(order.id)
       assert Reviews.buyer_review_written?(order.id)
@@ -532,7 +644,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
           buyer_id: buyer.id
         })
 
-      {:ok, _} = Reviews.soft_delete_buyer_review(br)
+      {:ok, _} = Reviews.soft_delete_buyer_review(artist_scope_fixture(artist), br)
 
       ids = Enum.map(Reviews.list_vendor_reviews_for_artist(artist.id), fn r -> r.id end)
       assert ids == [vr.id]
@@ -555,7 +667,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
           stars: 2
         })
 
-      {:ok, _} = Reviews.soft_delete_vendor_review(vr)
+      {:ok, _} = Reviews.soft_delete_vendor_review(user_scope_fixture(buyer), vr)
 
       ids = Enum.map(Reviews.list_buyer_reviews_for_user(buyer.id), fn r -> r.id end)
       assert ids == [br.id]
@@ -585,8 +697,8 @@ defmodule ArtsyNeighbor.ReviewsTest do
           buyer_id: buyer.id
         })
 
-      {:ok, _} = Reviews.soft_delete_vendor_review(vr)
-      {:ok, _} = Reviews.soft_delete_buyer_review(br)
+      {:ok, _} = Reviews.soft_delete_vendor_review(user_scope_fixture(buyer), vr)
+      {:ok, _} = Reviews.soft_delete_buyer_review(artist_scope_fixture(artist), br)
 
       ids = Enum.map(Reviews.list_product_reviews_for_product(product.id), fn r -> r.id end)
       assert ids == [pr.id]
@@ -598,7 +710,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
 
       buyer_review_fixture(%{order_id: order.id, reviewer_id: artist.user_id, buyer_id: buyer.id})
 
-      {:ok, _} = Reviews.soft_delete_vendor_review(vr)
+      {:ok, _} = Reviews.soft_delete_vendor_review(user_scope_fixture(buyer), vr)
 
       assert Reviews.list_vendor_reviews_for_artist(artist.id) == []
     end
@@ -822,84 +934,259 @@ defmodule ArtsyNeighbor.ReviewsTest do
   end
 
   # ---------------------------------------------------------------------------
-  # create_vendor_review/1
+  # create_vendor_review/3, create_buyer_review/3, create_product_review/4
+  # (C-8 commit B: the context checks for itself, see "Who is acting")
   # ---------------------------------------------------------------------------
-  describe "create_vendor_review/1" do
+  describe "writing a review" do
     setup do
       buyer = user_fixture()
       artist = artist_fixture()
+      product = product_fixture(artist_id: artist.id)
       order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
-      %{buyer: buyer, artist: artist, order: order}
+      order_item_fixture(order, product)
+
+      %{
+        order: order,
+        product: product,
+        buyer_scope: user_scope_fixture(buyer),
+        artist_scope: artist_scope_fixture(artist)
+      }
     end
 
-    test "valid attrs returns {:ok, review} with submitted_at set", %{
-      buyer: buyer,
-      artist: artist,
-      order: order
-    } do
+    test "the buyer and the artist each write theirs; who it is by and about comes from the order",
+         %{order: order, product: product, buyer_scope: buyer_scope, artist_scope: artist_scope} do
+      assert {:ok, vr} =
+               Reviews.create_vendor_review(buyer_scope, order, %{stars: 4, body: "Lovely"})
+
+      assert {vr.reviewer_id, vr.artist_id, vr.order_id} ==
+               {order.buyer_id, order.artist_id, order.id}
+
+      assert {vr.stars, vr.body} == {4, "Lovely"}
+      assert vr.submitted_at
+
+      assert {:ok, br} = Reviews.create_buyer_review(artist_scope, order, %{stars: 5})
+      assert {br.reviewer_id, br.buyer_id} == {artist_scope.user.id, order.buyer_id}
+
+      assert {:ok, pr} =
+               Reviews.create_product_review(buyer_scope, order, product.id, %{stars: 3})
+
+      assert {pr.reviewer_id, pr.product_id} == {order.buyer_id, product.id}
+    end
+
+    test "ids and dates sent along with the stars are ignored",
+         %{order: order, buyer_scope: buyer_scope} do
+      other_order = order_fixture() |> complete_order(1)
+
       assert {:ok, review} =
-               Reviews.create_vendor_review(%{
+               Reviews.create_vendor_review(buyer_scope, order, %{
                  stars: 4,
-                 body: "Lovely",
-                 order_id: order.id,
-                 reviewer_id: buyer.id,
-                 artist_id: artist.id
+                 order_id: other_order.id,
+                 artist_id: other_order.artist_id,
+                 reviewer_id: other_order.buyer_id,
+                 submitted_at: ~U[2030-01-01 00:00:00Z]
                })
 
-      assert review.submitted_at
+      assert {review.order_id, review.artist_id, review.reviewer_id} ==
+               {order.id, order.artist_id, order.buyer_id}
+
+      refute review.submitted_at == ~U[2030-01-01 00:00:00Z]
     end
 
-    test "missing required field returns {:error, changeset}", %{
-      buyer: buyer,
-      artist: artist,
-      order: order
+    test "decided from the order in the database, not the one passed in",
+         %{order: order, buyer_scope: buyer_scope} do
+      # The page loaded the order while the window was open; it has closed since.
+      complete_order(order, review_window_over_days())
+
+      assert Reviews.create_vendor_review(buyer_scope, order, %{stars: 4}) ==
+               {:error, :review_window_closed}
+    end
+
+    test "only the order's buyer writes the reviews of the vendor and of the works",
+         %{order: order, product: product, artist_scope: artist_scope} do
+      for scope <- [artist_scope, user_scope_fixture(), admin_scope_fixture(), nil] do
+        assert Reviews.create_vendor_review(scope, order, %{stars: 4}) == {:error, :unauthorized}
+
+        assert Reviews.create_product_review(scope, order, product.id, %{stars: 4}) ==
+                 {:error, :unauthorized}
+      end
+
+      assert Repo.aggregate(VendorReview, :count, :id) == 0
+      assert Repo.aggregate(ProductReview, :count, :id) == 0
+    end
+
+    test "only the order's artist writes the review of the buyer",
+         %{order: order, buyer_scope: buyer_scope} do
+      scopes = [
+        buyer_scope,
+        artist_scope_fixture(artist_fixture()),
+        user_scope_fixture(),
+        admin_scope_fixture(),
+        nil
+      ]
+
+      for scope <- scopes do
+        assert Reviews.create_buyer_review(scope, order, %{stars: 4}) == {:error, :unauthorized}
+      end
+
+      assert Repo.aggregate(BuyerReview, :count, :id) == 0
+    end
+
+    test "not before the order is completed", %{
+      buyer_scope: buyer_scope,
+      artist_scope: artist_scope
     } do
-      assert {:error, changeset} =
-               Reviews.create_vendor_review(%{
-                 order_id: order.id,
-                 reviewer_id: buyer.id,
-                 artist_id: artist.id
-               })
+      order =
+        order_fixture(buyer_id: buyer_scope.user.id, artist_id: artist_scope.artist.id)
 
-      refute changeset.valid?
+      assert Reviews.create_vendor_review(buyer_scope, order, %{stars: 4}) ==
+               {:error, :not_completed}
+
+      assert Reviews.create_buyer_review(artist_scope, order, %{stars: 4}) ==
+               {:error, :not_completed}
     end
 
-    test "missing order_id (the revive lookup's own key) returns {:error, changeset}, not a crash",
-         %{buyer: buyer, artist: artist} do
-      assert {:error, changeset} =
-               Reviews.create_vendor_review(%{
-                 stars: 4,
-                 reviewer_id: buyer.id,
-                 artist_id: artist.id
-               })
+    test "not after the review window, also not again after deleting one",
+         %{order: order, product: product, buyer_scope: buyer_scope, artist_scope: artist_scope} do
+      {:ok, review} = Reviews.create_vendor_review(buyer_scope, order, %{stars: 4})
+      {:ok, _} = Reviews.soft_delete_vendor_review(buyer_scope, review)
+      order = complete_order(order, review_window_over_days())
 
-      refute changeset.valid?
+      assert Reviews.create_vendor_review(buyer_scope, order, %{stars: 4}) ==
+               {:error, :review_window_closed}
+
+      assert Reviews.create_buyer_review(artist_scope, order, %{stars: 4}) ==
+               {:error, :review_window_closed}
+
+      assert Reviews.create_product_review(buyer_scope, order, product.id, %{stars: 4}) ==
+               {:error, :review_window_closed}
     end
 
-    test "stars out of range returns validation error", %{
-      buyer: buyer,
-      artist: artist,
-      order: order
-    } do
-      assert {:error, changeset} =
-               Reviews.create_vendor_review(%{
-                 stars: 0,
-                 order_id: order.id,
-                 reviewer_id: buyer.id,
-                 artist_id: artist.id
-               })
+    test "a work must be in the order",
+         %{order: order, artist_scope: artist_scope, buyer_scope: buyer_scope} do
+      not_in_order = product_fixture(artist_id: artist_scope.artist.id)
 
-      refute changeset.valid?
+      for product_id <- [not_in_order.id, -1, nil, "1"] do
+        assert Reviews.create_product_review(buyer_scope, order, product_id, %{stars: 4}) ==
+                 {:error, :not_in_order}
+      end
+    end
 
-      assert {:error, changeset} =
-               Reviews.create_vendor_review(%{
-                 stars: 6,
-                 order_id: order.id,
-                 reviewer_id: buyer.id,
-                 artist_id: artist.id
-               })
+    test "a second review (e.g. from another tab) is refused as :already_reviewed",
+         %{order: order, product: product, buyer_scope: buyer_scope, artist_scope: artist_scope} do
+      {:ok, _} = Reviews.create_vendor_review(buyer_scope, order, %{stars: 4})
+      {:ok, _} = Reviews.create_buyer_review(artist_scope, order, %{stars: 4})
+      {:ok, _} = Reviews.create_product_review(buyer_scope, order, product.id, %{stars: 4})
 
-      refute changeset.valid?
+      assert Reviews.create_vendor_review(buyer_scope, order, %{stars: 2}) ==
+               {:error, :already_reviewed}
+
+      assert Reviews.create_buyer_review(artist_scope, order, %{stars: 2}) ==
+               {:error, :already_reviewed}
+
+      assert Reviews.create_product_review(buyer_scope, order, product.id, %{stars: 2}) ==
+               {:error, :already_reviewed}
+    end
+
+    test "missing or out-of-range stars return {:error, changeset}",
+         %{order: order, buyer_scope: buyer_scope} do
+      for attrs <- [%{body: "No stars"}, %{stars: 0}, %{stars: 6}] do
+        assert {:error, %Ecto.Changeset{valid?: false}} =
+                 Reviews.create_vendor_review(buyer_scope, order, attrs)
+      end
+
+      assert Repo.aggregate(VendorReview, :count, :id) == 0
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A review an admin deleted can't be written again (C-8 commit B's code
+  # review): otherwise its writer could undo the admin's removal by
+  # writing it again while the review window is open.
+  # ---------------------------------------------------------------------------
+  describe "a review an admin deleted" do
+    setup do
+      buyer = user_fixture()
+      artist = artist_fixture()
+      product = product_fixture(artist_id: artist.id)
+      order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+      order_item_fixture(order, product)
+
+      %{
+        order: order,
+        product: product,
+        buyer_scope: user_scope_fixture(buyer),
+        artist_scope: artist_scope_fixture(artist),
+        admin: admin_scope_fixture()
+      }
+    end
+
+    test "can't be written again, of any kind",
+         %{
+           order: order,
+           product: product,
+           buyer_scope: buyer_scope,
+           artist_scope: artist_scope,
+           admin: admin
+         } do
+      {:ok, vr} = Reviews.create_vendor_review(buyer_scope, order, %{stars: 1, body: "Rude"})
+      {:ok, br} = Reviews.create_buyer_review(artist_scope, order, %{stars: 1})
+      {:ok, pr} = Reviews.create_product_review(buyer_scope, order, product.id, %{stars: 1})
+
+      {:ok, vr} = Reviews.soft_delete_vendor_review(admin, vr)
+      {:ok, br} = Reviews.soft_delete_buyer_review(admin, br)
+      {:ok, pr} = Reviews.soft_delete_product_review(admin, pr)
+      assert vr.removed_by_admin and br.removed_by_admin and pr.removed_by_admin
+
+      assert Reviews.create_vendor_review(buyer_scope, order, %{stars: 1, body: "Again"}) ==
+               {:error, :removed_by_admin}
+
+      assert Reviews.create_buyer_review(artist_scope, order, %{stars: 1}) ==
+               {:error, :removed_by_admin}
+
+      assert Reviews.create_product_review(buyer_scope, order, product.id, %{stars: 1}) ==
+               {:error, :removed_by_admin}
+
+      assert %{status: :removed, body: "Rude"} = Repo.get!(VendorReview, vr.id)
+      assert Repo.get!(BuyerReview, br.id).status == :removed
+      assert Repo.get!(ProductReview, pr.id).status == :removed
+    end
+
+    test "one its writer deleted isn't marked and can be written again",
+         %{order: order, buyer_scope: buyer_scope} do
+      {:ok, review} = Reviews.create_vendor_review(buyer_scope, order, %{stars: 1})
+      {:ok, removed} = Reviews.soft_delete_vendor_review(buyer_scope, review)
+      refute removed.removed_by_admin
+      refute Reviews.vendor_review_removed_by_admin?(order.id)
+
+      assert {:ok, %{status: :active}} =
+               Reviews.create_vendor_review(buyer_scope, order, %{stars: 4})
+    end
+
+    test "the pages can tell, and it counts as done for the reminders",
+         %{
+           order: order,
+           product: product,
+           buyer_scope: buyer_scope,
+           artist_scope: artist_scope,
+           admin: admin
+         } do
+      {:ok, vr} = Reviews.create_vendor_review(buyer_scope, order, %{stars: 1})
+      {:ok, br} = Reviews.create_buyer_review(artist_scope, order, %{stars: 1})
+      {:ok, pr} = Reviews.create_product_review(buyer_scope, order, product.id, %{stars: 1})
+      {:ok, _} = Reviews.soft_delete_vendor_review(admin, vr)
+      {:ok, _} = Reviews.soft_delete_buyer_review(admin, br)
+      {:ok, _} = Reviews.soft_delete_product_review(admin, pr)
+
+      assert Reviews.vendor_review_removed_by_admin?(order.id)
+      assert Reviews.buyer_review_removed_by_admin?(order.id)
+      assert Reviews.product_ids_removed_by_admin(order.id) == MapSet.new([product.id])
+
+      buyer_id = buyer_scope.user.id
+      artist_user_id = artist_scope.user.id
+      assert Reviews.pending_reviews_of_vendor_count(buyer_id) == 0
+      assert Reviews.pending_reviews_of_buyer_count(artist_user_id) == 0
+      assert MapSet.member?(Reviews.reviewed_order_ids_as_buyer(buyer_id), order.id)
+      assert MapSet.member?(Reviews.reviewed_order_ids_as_vendor(artist_user_id), order.id)
     end
   end
 
@@ -1523,7 +1810,7 @@ defmodule ArtsyNeighbor.ReviewsTest do
       assert may?(stranger, "vendor_review_of", review.id)
 
       # A removed review: no one.
-      {:ok, _} = Reviews.soft_delete_vendor_review(review)
+      {:ok, _} = Reviews.soft_delete_vendor_review(user_scope_fixture(buyer), review)
       refute may?(stranger, "vendor_review_of", review.id)
       refute may?(artist_user, "vendor_review_of", review.id)
     end
@@ -1607,23 +1894,29 @@ defmodule ArtsyNeighbor.ReviewsTest do
 
     test "can't write, change or delete a review of a buyer; an admin can still delete it",
          %{buyer: buyer, artist: artist, order: order} do
-      attrs = %{order_id: order.id, reviewer_id: artist.user_id, buyer_id: buyer.id}
-      review = buyer_review_fixture(attrs)
+      review =
+        buyer_review_fixture(%{
+          order_id: order.id,
+          reviewer_id: artist.user_id,
+          buyer_id: buyer.id
+        })
+
       other_order = order_fixture(buyer_id: buyer.id, artist_id: artist.id) |> complete_order(1)
+      # The scope as the page loaded it, before the removal.
+      artist_scope = artist_scope_fixture(artist)
 
       {:ok, _} = ArtsyNeighbor.Artists.soft_delete_artist(artist)
 
-      assert Reviews.create_buyer_review(
-               %{attrs | order_id: other_order.id}
-               |> Map.put(:stars, 2)
-             ) ==
+      assert Reviews.create_buyer_review(artist_scope, other_order, %{stars: 2}) ==
                {:error, :artist_removed}
 
-      assert Reviews.update_buyer_review(review, %{stars: 1}) == {:error, :artist_removed}
-      assert Reviews.soft_delete_buyer_review(review) == {:error, :artist_removed}
+      assert Reviews.update_buyer_review(artist_scope, review, %{stars: 1}) ==
+               {:error, :artist_removed}
+
+      assert Reviews.soft_delete_buyer_review(artist_scope, review) == {:error, :artist_removed}
       assert Repo.get!(BuyerReview, review.id).stars == 5
 
-      assert {:ok, removed} = Reviews.soft_delete_buyer_review(review, admin: true)
+      assert {:ok, removed} = Reviews.soft_delete_buyer_review(admin_scope_fixture(), review)
       assert removed.status == :removed
     end
 

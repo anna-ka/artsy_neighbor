@@ -51,6 +51,10 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
     # the vendor's review of them already, so it stays shown.
     |> assign(:wrote_vendor_review, wrote_vendor_review)
     |> assign(:product_reviews_by_product, product_reviews_by_product)
+    # Reviews an admin deleted can't be written again, so their rows say
+    # so instead of offering to write one.
+    |> assign(:vendor_review_removed_by_admin, Reviews.vendor_review_removed_by_admin?(order.id))
+    |> assign(:product_ids_removed_by_admin, Reviews.product_ids_removed_by_admin(order.id))
     |> assign(:received_review, received_review)
     |> assign(:days_left, days_left)
     |> assign(:page_title, "Order from #{order.artist_name}")
@@ -63,7 +67,10 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
   end
 
   def handle_event("delete_vendor_review", _params, socket) do
-    case Reviews.soft_delete_vendor_review(socket.assigns.vendor_review) do
+    case Reviews.soft_delete_vendor_review(
+           socket.assigns.current_scope,
+           socket.assigns.vendor_review
+         ) do
       {:ok, _} ->
         {:noreply, assign(socket, :vendor_review, nil)}
 
@@ -82,7 +89,7 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
     product_id = Params.parse_id(pid_str)
     review = socket.assigns.product_reviews_by_product[product_id]
 
-    case review && Reviews.soft_delete_product_review(review) do
+    case review && Reviews.soft_delete_product_review(socket.assigns.current_scope, review) do
       {:ok, _} ->
         updated = Map.delete(socket.assigns.product_reviews_by_product, product_id)
         {:noreply, assign(socket, :product_reviews_by_product, updated)}
@@ -230,6 +237,8 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
             <div class="flex items-center justify-between gap-3">
               <span class="text-sm text-base-content">Review of the vendor</span>
               <%= cond do %>
+                <% is_nil(@vendor_review) and @vendor_review_removed_by_admin -> %>
+                  <span class="text-xs text-base-content/40 shrink-0">Removed by the site's team</span>
                 <% is_nil(@vendor_review) and @days_left > 0 -> %>
                   <.link
                     navigate={~p"/orders/#{@order.id}/review/vendor"}
@@ -276,6 +285,8 @@ defmodule ArtsyNeighborWeb.OrderLive.Detail do
               <span class="text-sm text-base-content/70 truncate flex-1">{item.product_title}</span>
               <% existing = @product_reviews_by_product[item.product_id] %>
               <%= cond do %>
+                <% is_nil(existing) and MapSet.member?(@product_ids_removed_by_admin, item.product_id) -> %>
+                  <span class="text-xs text-base-content/40 shrink-0">Removed by the site's team</span>
                 <% is_nil(existing) and @days_left > 0 -> %>
                   <.link
                     navigate={~p"/orders/#{@order.id}/review/products"}

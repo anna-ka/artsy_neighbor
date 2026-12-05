@@ -3,12 +3,15 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
   # buyer review with Edit/Delete actions within the review's edit window.
   use ArtsyNeighborWeb, :live_view
 
+  alias ArtsyNeighborWeb.UnexpectedEvent
+
   alias ArtsyNeighbor.Orders
   alias ArtsyNeighbor.Reviews
+  alias ArtsyNeighborWeb.Params
   import ArtsyNeighborWeb.OrderFormatters
 
   def mount(%{"id" => id}, _session, socket) do
-    order = Orders.get_order!(id)
+    order = Orders.get_order!(Params.parse_id!(id))
     artist = socket.assigns.current_scope.artist
 
     # Guard: the current vendor must own this order.
@@ -46,14 +49,26 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
     # Also true after the vendor deleted their review: they have seen
     # the buyer's reviews of them already, so they stay shown.
     |> assign(:wrote_buyer_review, wrote_buyer_review)
+    # A review an admin deleted can't be written again, so the row says
+    # so instead of offering to write one.
+    |> assign(:buyer_review_removed_by_admin, Reviews.buyer_review_removed_by_admin?(order.id))
     |> assign(:artist_review, artist_review)
     |> assign(:product_reviews_by_product, product_reviews_by_product)
     |> assign(:days_left, days_left)
     |> assign(:page_title, "Sale to #{order.buyer.username}")
   end
 
+  # With no buyer review to delete (only a hand-made event, or a second
+  # click right after a delete, can get here then) it says it couldn't.
+  def handle_event("delete_buyer_review", _params, %{assigns: %{buyer_review: nil}} = socket) do
+    {:noreply, put_flash(socket, :error, "Could not delete the review. Please try again.")}
+  end
+
   def handle_event("delete_buyer_review", _params, socket) do
-    case Reviews.soft_delete_buyer_review(socket.assigns.buyer_review) do
+    case Reviews.soft_delete_buyer_review(
+           socket.assigns.current_scope,
+           socket.assigns.buyer_review
+         ) do
       {:ok, _} ->
         {:noreply, assign(socket, :buyer_review, nil)}
 
@@ -67,6 +82,12 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Could not delete the review. Please try again.")}
     end
+  end
+
+  # Any other event (only a hand-made one can be like that) is logged and
+  # ignored instead of crashing the page.
+  def handle_event(event, _params, socket) do
+    UnexpectedEvent.reply(socket, __MODULE__, event)
   end
 
   def render(assigns) do
@@ -185,6 +206,8 @@ defmodule ArtsyNeighborWeb.VendorLive.OrdersShow do
             <div class="flex items-center justify-between gap-3">
               <span class="text-sm text-base-content">Review of buyer</span>
               <%= cond do %>
+                <% is_nil(@buyer_review) and @buyer_review_removed_by_admin -> %>
+                  <span class="text-xs text-base-content/40 shrink-0">Removed by the site's team</span>
                 <% is_nil(@buyer_review) and @days_left > 0 -> %>
                   <.link
                     navigate={~p"/vendor/orders/#{@order.id}/review/buyer"}

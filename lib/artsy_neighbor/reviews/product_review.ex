@@ -10,6 +10,9 @@ defmodule ArtsyNeighbor.Reviews.ProductReview do
     field :submitted_at, :utc_datetime
     field :status, Ecto.Enum, values: [:active, :removed], default: :active
     field :status_changed_at, :utc_datetime
+    # Deleted by an admin, not by its writer: it can't be written again
+    # (Reviews.save_new_review/3). Set only by Reviews.soft_delete_*_review/2.
+    field :removed_by_admin, :boolean, default: false
 
     belongs_to :order, ArtsyNeighbor.Orders.Order
     belongs_to :product, ArtsyNeighbor.Products.Product
@@ -18,9 +21,15 @@ defmodule ArtsyNeighbor.Reviews.ProductReview do
     timestamps(type: :utc_datetime)
   end
 
+  @doc """
+  Changeset for what the writer types: the stars and the text. Only
+  these two are cast; who the review is by and about, and when it was
+  submitted, are set by `ArtsyNeighbor.Reviews` on the struct, from the
+  scope and the order, never from what a page sends.
+  """
   def changeset(review, attrs) do
     review
-    |> cast(attrs, [:stars, :body, :order_id, :product_id, :reviewer_id, :submitted_at])
+    |> cast(attrs, [:stars, :body])
     |> TypedText.remove_null_characters()
     |> validate_required([:stars, :order_id, :product_id, :reviewer_id])
     |> validate_inclusion(:stars, 1..5, message: "must be between 1 and 5")
@@ -31,8 +40,7 @@ defmodule ArtsyNeighbor.Reviews.ProductReview do
   end
 
   @doc """
-  Changeset for status-only updates (Reviews.soft_delete_product_review/2,
-  the resubmit-revives-a-removed-row path in Reviews.create_product_review/1).
+  Changeset for status-only updates (Reviews.soft_delete_product_review/2).
   Scoped to just :status so it never risks re-running the full validations
   above against fields that aren't changing.
   """
