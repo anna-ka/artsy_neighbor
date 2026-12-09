@@ -6,6 +6,56 @@ work, design decisions made but not yet built. Not a spec, not a plan doc
 lost between sessions. Delete a bullet once it's actually done or no
 longer relevant; no need to keep history here (git history covers that).
 
+## Re-planning for the first test round (started 2026-12-09, in progress)
+
+The developer felt "permanently 4–5 months away" from a production-ready
+site. Agreed: make **a first test round with friends its own milestone,
+with a much smaller bar than public launch**, and re-sort the whole of
+NOTES around it. Their feedback is expected to change the picture.
+
+**The first round (her answers, 2026-12-09):**
+- About **10 people**, all in **Victoria**. A larger round of more
+  distant testers comes second.
+- Delivery not tested; pickup probably not either (maybe once, between
+  her and her sister or a friend or two).
+- What she wants to learn:
+  1. Overall, would a typical artist in this town like the site? Is it
+     easy to use? Is it attractive? Anything annoying or obviously ugly?
+  2. How they find **onboarding**.
+  3. How they find **their shop**: adding and deleting works.
+  4. How intuitive the **messages flow** is (the order's conversation
+     thread). It's a bit unusual; she doesn't know of an online market
+     that works quite like this.
+  5. **Is something missing, or not wanted?** Do artists really want to
+     offer commissions? To tell visitors about their other events or
+     projects? Will they insist on something we don't have (videos,
+     ...)?
+
+**Agreed steps:**
+1. Claude sorts every open item in this file into three groups:
+   **before the first round / before public launch / later**, with a
+   one-line reason each; she corrects the sorting. (Fresh session after
+   `/clear`.) Things that only matter for strangers or for many users
+   (payments, most admin tools, logging and alerts, most remaining audit
+   findings) are expected to move after the first round; the five
+   questions above decide what stays.
+2. She walks through the site as a tester would (artist side and buyer
+   side) and notes every UI problem and moment of friction; Claude can
+   drive the preview with the browser tool while she watches. Her own UI
+   problems not yet in NOTES go in here.
+3. Pick a target date and cut the list to fit it, rather than
+   estimating the list and accepting the date.
+4. The result replaces "Order of work" below.
+
+**Known blocker to check first:** registration sends a confirmation
+email (`UserLive.Registration`), and on Fly sending always fails (no
+real mail yet). Check whether a new tester can get in at all; if not,
+either a basic real mailer or accounts made for them by hand.
+
+Note: the guiding goal below (testers "look carefully once", so admin
+tools first) was written for testers in general. For ~10 friends who
+can simply be asked again, it may not hold; to reconsider in step 1.
+
 ## Order of work (agreed 2026-09-25)
 
 Guiding goal: put a version in front of a few invited testers (friends,
@@ -1402,6 +1452,14 @@ which is mechanical and done once, up front.
            matrix and SVG don't; `profile_load` (the sRGB colour
            profile `thumbnail` uses) isn't a file reader and stays
            open.
+           *Checked on Fly 2026-12-09 (v23):* the release command
+           printed "Photo readers open: [:heif, :jpeg, :png, :tiff,
+           :webp], all others blocked: OK" and "HEIC decode: OK" on
+           libvips 8.16.1, then ran the pending migration; the app
+           started with no warning. An iPhone HEIC upload (12 MP) was
+           read as `heif` and stored (2.6 s, peak 399 MB, as before);
+           she checked it's upright with natural colours, in all three
+           sizes, as WebP.
         The audit's other open findings (S-13 to S-18, C-11, C-13,
         C-14, E-1 to E-5) come after these; details in the audit
         (`docs/private/`).
