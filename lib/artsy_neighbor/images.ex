@@ -62,7 +62,7 @@ defmodule ArtsyNeighbor.Images do
   # time (it shrinks one while reading only when it's over four times
   # @source_max_side, e.g. a very wide panorama), a WebP it shrinks
   # while reading. So a 48 MP JPEG costs about the same as a 12 MP one.
-  # Ultra HDR photos are decoded as plain JPEGs (see @allowed_loaders),
+  # Ultra HDR photos are opened as plain JPEGs (see @accepted_formats),
   # so they aren't here either. Big PNG and TIFF files are rare (the
   # 25 MB upload limit stops a 48 MP one: the largest PNG photo that
   # fits is ~19 MP), but a scan saved with compression could get past
@@ -89,22 +89,28 @@ defmodule ArtsyNeighbor.Images do
   # the time is waiting, not work.
   @store_concurrency 4
 
-  # The libvips "loaders" we accept, i.e. the file formats. libvips can
-  # read more (GIF, SVG, PDF, ...), but those are refused on purpose —
-  # see the plan doc. `heifload` covers both HEIC and AVIF.
+  # The file formats we accept, as `Vix.Vips` names them. At startup
+  # allow_only_accepted_formats/0 lets libvips use only these formats'
+  # readers ("loaders"); every other one (GIF, SVG, PDF, ...) is
+  # blocked, so a file in another format is refused when it's opened,
+  # before any of its contents reach that format's parser (audit S-11).
+  # `:heif` covers both HEIC and AVIF.
   #
-  # `uhdrload` is Ultra HDR, what newer Android phones (Pixel, recent
-  # Samsung) save: an ordinary JPEG plus a hidden "gain map" that makes
-  # it brighter on HDR screens. A libvips 8.18 or newer built with
-  # libultrahdr (Homebrew's is) opens these with `uhdrload`; any other
-  # (Fly has 8.16) opens them as plain JPEGs. We accept both, but always
-  # decode the pixels with the plain JPEG reader (shrink_upright/3):
-  # the pixels are exactly the same (checked 2026-12-03), it needs half
-  # the memory (`uhdrload` decodes the whole photo at once: ~230 MB
-  # against ~100 MB for 50 MP), and the newer Ultra HDR decoder never
-  # decodes the pixels of a stranger's file; it only reads the header.
-  # The gain map is never decoded.
-  @allowed_loaders ~w(jpegload pngload webpload tiffload heifload uhdrload)
+  # Ultra HDR, what newer Android phones (Pixel, recent Samsung) save, is
+  # an ordinary JPEG plus a hidden "gain map" that makes it brighter on
+  # HDR screens. Its own reader (`:uhdr`, only in libvips 8.18 or newer)
+  # is left out on purpose, so libvips opens these photos with the plain
+  # JPEG reader, on the Mac as on Fly (8.16): we only keep the ordinary
+  # picture anyway (the pixels are exactly the same, checked
+  # 2026-12-03), the plain reader needs half the memory (the Ultra HDR
+  # one decodes the whole photo at once: ~230 MB against ~100 MB for
+  # 50 MP), and the Ultra HDR library never sees a stranger's file.
+  @accepted_formats [:jpeg, :png, :webp, :tiff, :heif]
+
+  # The same formats, as the reader's name libvips records in an opened
+  # photo ("vips-loader"). check_format/2 checks it once more after
+  # opening; the name also tells later steps how the photo is decoded.
+  @allowed_loaders ~w(jpegload pngload webpload tiffload heifload)
 
   @msg_not_an_image "We couldn't read this file as a photo. Please upload a " <>
                       "JPEG, PNG, HEIC, WebP, TIFF or AVIF image."
@@ -737,7 +743,7 @@ defmodule ArtsyNeighbor.Images do
   # (it can't be read); once the pixels are decoded, ours (e.g. the disk
   # is full), so the artist gets "Try again" rather than "remove it".
   defp make_webp_files(tmp_path, work_dir, client_name, loader) do
-    with {:ok, upright} <- shrink_upright(tmp_path, client_name, loader),
+    with {:ok, upright} <- shrink_upright(tmp_path, client_name),
          {:ok, decoded} <- decode_into_memory(upright, client_name, loader) do
       write_all_files(decoded, work_dir, client_name)
     end
@@ -751,41 +757,23 @@ defmodule ArtsyNeighbor.Images do
   # It only sets up the work (see decode_into_memory/3), so an error
   # here means the file can't be read.
   #
-  # Given a path, `thumbnail` picks the reader itself. For an Ultra HDR
-  # photo we open it with the plain JPEG reader first and give
-  # `thumbnail` the opened photo (see @allowed_loaders for why). Given a
-  # photo rather than a path, `thumbnail` can't shrink while reading,
-  # which for a JPEG happens only from four times @source_max_side (far
-  # bigger than a phone photo); it still reads a strip at a time.
-  # Turning upright and the colour conversion work the same (checked
-  # 2026-12-03).
-  defp shrink_upright(tmp_path, client_name, loader) do
-    with {:ok, input} <- thumbnail_input(tmp_path, loader),
-         {:ok, upright} <-
-           Image.thumbnail(input, @source_max_side,
-             resize: :down,
-             autorotate: true,
-             export_icc_profile: :srgb
-           ) do
-      {:ok, upright}
-    else
+  # Given the path, `thumbnail` picks the reader itself (an Ultra HDR
+  # photo gets the plain JPEG reader, see @accepted_formats), and can
+  # read a JPEG a strip at a time or shrink a WebP while reading.
+  defp shrink_upright(tmp_path, client_name) do
+    case Image.thumbnail(tmp_path, @source_max_side,
+           resize: :down,
+           autorotate: true,
+           export_icc_profile: :srgb
+         ) do
+      {:ok, upright} ->
+        {:ok, upright}
+
       {:error, reason} ->
         Logger.info("Image upload #{inspect(client_name)} failed to process: #{inspect(reason)}")
         {:error, {:refused, @msg_not_an_image}}
     end
   end
-
-  # What shrink_upright/3 gives `thumbnail`: the opened photo for Ultra
-  # HDR, read by the plain JPEG reader a strip at a time (`sequential`,
-  # as `thumbnail` reads from a path); the path for everything else.
-  defp thumbnail_input(tmp_path, "uhdrload") do
-    case Vix.Vips.Operation.jpegload(tmp_path, access: :VIPS_ACCESS_SEQUENTIAL) do
-      {:ok, {image, _flags}} -> {:ok, image}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp thumbnail_input(tmp_path, _loader), do: {:ok, tmp_path}
 
   # Writes source.webp and the display sizes from the decoded photo.
   defp write_all_files(decoded, work_dir, client_name) do
@@ -862,33 +850,76 @@ defmodule ArtsyNeighbor.Images do
     end
   end
 
-  # A tiny SVG picture, for untrusted_formats_blocked?/0.
-  @svg_sample ~s(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>)
+  @doc """
+  Lets libvips use only the readers of the formats we accept
+  (`accepted_formats/0`) and blocks all its others (GIF, SVG, PDF, Ultra
+  HDR, ...), so an upload in another format is refused as soon as it's
+  opened. Applies to the whole running app, until it stops.
+
+  Called once, before anything else, when the app starts
+  (`ArtsyNeighbor.Application`), and by the deploy check
+  (`ArtsyNeighbor.Release.migrate/0`), which runs without starting the
+  app. Not to be called while photos are being processed: during the
+  call libvips briefly blocks every reader.
+
+  Returns `:ok`, or `{:missing, formats}` when this libvips has no
+  reader for some of our formats (e.g. a libvips built without HEIC
+  support): the app still starts, with a warning in the log, and photos
+  in those formats are refused like any unknown file. On Fly the deploy
+  check stops such a version from going live at all.
+
+  Raises if libvips can't block readers (older than 8.13, or the call
+  fails): the app then refuses to start, since uploads would reach
+  every reader libvips has.
+  """
+  def allow_only_accepted_formats do
+    available = Map.keys(Vix.Vips.loader_formats())
+    missing = Enum.reject(@accepted_formats, fn format -> format in available end)
+    present = @accepted_formats -- missing
+
+    case Vix.Vips.allow_loaders(present) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        raise "Could not block libvips' other file readers, " <>
+                "so photo uploads would not be safe: #{reason}"
+    end
+
+    if missing == [] do
+      :ok
+    else
+      Logger.warning(
+        "libvips has no reader for #{inspect(missing)}: photos in these " <>
+          "formats will be refused. Check with ArtsyNeighbor.Release.image_support()."
+      )
+
+      {:missing, missing}
+    end
+  end
 
   @doc """
-  True if libvips refuses the file formats it marks as unsafe for files
-  from strangers (SVG, PDF, ...), so an upload in one of them never
-  reaches that format's parser. That needs the environment variable
-  `VIPS_BLOCK_UNTRUSTED` set before the app starts: the Dockerfile sets
-  it for the server, `~/.zshenv` on the Mac (README, "Machine setup").
-  Setting it from Elixir (`System.put_env`) doesn't work: that changes
-  only Erlang's own copy of the environment, which libvips never reads.
-
-  It asks libvips' SVG reader directly to read a tiny SVG. Only the
-  answer "operation is blocked" counts as blocked. Any other error (no
-  SVG reader, the reader failing for some other reason) gives false:
-  then we can't tell, and other untrusted readers (PDF, ImageMagick,
-  ...) might still be open. Used by
-  `ArtsyNeighbor.Release.image_support/0` and the tests.
+  The file formats we accept, as `Vix.Vips` names them (sorted).
   """
-  def untrusted_formats_blocked? do
-    case Vix.Vips.Operation.svgload_buffer(@svg_sample) do
-      {:error, message} when is_binary(message) ->
-        String.contains?(message, "operation is blocked")
+  def accepted_formats, do: Enum.sort(@accepted_formats)
 
-      _read_or_other_error ->
-        false
-    end
+  @doc """
+  The file formats whose readers libvips can use right now (sorted).
+  After `allow_only_accepted_formats/0` this should be exactly
+  `accepted_formats/0`. Used by `ArtsyNeighbor.Release.image_support/0`
+  and the tests.
+
+  Each format's reader of files is called `<format>load` in libvips
+  (`jpegload`, `gifload`, ...); a format counts as open when that one
+  isn't blocked.
+  """
+  def open_formats do
+    blocked = Vix.Vips.blocked_operations()
+
+    Vix.Vips.loader_formats()
+    |> Map.keys()
+    |> Enum.reject(fn format -> "#{format}load" in blocked end)
+    |> Enum.sort()
   end
 
   # The display sizes are made from the decoded photo in memory (see

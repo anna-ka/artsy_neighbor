@@ -5,8 +5,21 @@ defmodule ArtsyNeighbor.Release do
   """
   @app :artsy_neighbor
 
+  @doc """
+  Runs the database migrations. On Fly this is the `release_command`
+  (`/app/bin/migrate`), run in a temporary Machine from the new image
+  before every deploy; if it fails, the deploy stops and the old version
+  keeps running (`docs/deploy.md` §4.5).
+
+  So it first checks the new image's photo support (the checks of
+  `image_support/0`), and raises before touching the database if
+  anything is wrong. In an emergency, `SKIP_IMAGE_CHECK=1` lets a deploy
+  past a failed photo check (`docs/deploy.md` §6, "Deploying past a
+  failed photo check").
+  """
   def migrate do
     load_app()
+    check_images_before_deploy()
 
     for repo <- repos() do
       {:ok, _, _} =
@@ -26,12 +39,14 @@ defmodule ArtsyNeighbor.Release do
   end
 
   @doc """
-  Look-only check that this machine's libvips refuses the file formats
-  it marks as untrusted (`VIPS_BLOCK_UNTRUSTED`, set in the Dockerfile;
-  see `ArtsyNeighbor.Images.untrusted_formats_blocked?/0`) and can
-  decode iPhone (HEIC) photos. Runs both checks and prints both
-  results, then raises if either failed, so a script running it stops
-  with an error.
+  Look-only check of this machine's photo support. Runs every check,
+  prints each result, then raises if any failed, so a script running it
+  stops with an error:
+
+    * libvips can use the readers of exactly our formats
+      (`Images.accepted_formats/0`: JPEG, PNG, WebP, TIFF, HEIF) and no
+      other (audit S-11, see `Images.allow_only_accepted_formats/0`);
+    * it can decode iPhone (HEIC) photos.
 
   On Fly (see `docs/tigris.md`), with `rpc`, so it asks the running
   site's own libvips (`eval` would start a separate copy of the app
@@ -41,7 +56,9 @@ defmodule ArtsyNeighbor.Release do
       fly ssh console -C "/app/bin/artsy_neighbor rpc 'ArtsyNeighbor.Release.image_support()'"
 
   In a Docker image on the Mac, where no site is running, `eval` is
-  right (`docs/tigris.md` §5).
+  right (`docs/tigris.md` §5). There the app isn't started, so this
+  blocks the other readers first, as the app does when it starts
+  (the deploy check in `migrate/0` does the same).
 
   It decodes `priv/image_check/check.heic`, a tiny HEVC-encoded sample
   (made from a test picture, no location data). Decoding the pixels is
@@ -50,34 +67,116 @@ defmodule ArtsyNeighbor.Release do
   """
   def image_support do
     load_app()
-    IO.puts("libvips version: #{Vix.Vips.version()}")
 
-    blocked_ok? = check_untrusted_formats_blocked()
-    heic_ok? = check_heic_decoding()
+    # Under `eval` the app isn't running, so nothing has blocked the
+    # other readers yet; under `rpc` the running app did it at startup
+    # (calling it again there could disturb an upload in progress).
+    if not app_running?() do
+      ArtsyNeighbor.Images.allow_only_accepted_formats()
+    end
 
-    if not (blocked_ok? and heic_ok?) do
+    if run_image_checks() == :failed do
       raise "Image check FAILED, see above."
     end
 
     :ok
   end
 
-  # Part of image_support/0: prints the result, returns true if all is well.
-  defp check_untrusted_formats_blocked do
-    if ArtsyNeighbor.Images.untrusted_formats_blocked?() do
-      IO.puts("Untrusted formats (SVG, PDF, ...) blocked: yes")
+  # The deploy check, run by migrate/0 before the migrations: does the
+  # same as the app at startup (Images.allow_only_accepted_formats/0),
+  # then the checks of image_support/0. Raises if any fails, which stops
+  # the deploy, so a new image whose libvips lost a format (e.g. HEIC
+  # after a Debian update) or can't block the others never goes live.
+  # On the Mac, where `mix ecto.migrate` is used instead, the tests check
+  # the same things.
+  #
+  # Private on purpose: Images.allow_only_accepted_formats/0 must never
+  # run inside the live site (during the call libvips briefly blocks
+  # every reader, so an upload in progress would fail), and this one,
+  # unlike image_support/0, always calls it.
+  #
+  # Emergency escape hatch: with SKIP_IMAGE_CHECK=1 (given to one
+  # deploy only, docs/deploy.md §6) the checks still run and print
+  # their results, but a failure only prints a loud warning, so an
+  # urgent fix that has nothing to do with photos can go live. It
+  # doesn't help if libvips can't block readers at all:
+  # allow_only_accepted_formats/0 still raises, since the app would
+  # refuse to start with that image anyway.
+  defp check_images_before_deploy do
+    ArtsyNeighbor.Images.allow_only_accepted_formats()
+    result = run_image_checks()
+    skip? = System.get_env("SKIP_IMAGE_CHECK") == "1"
+
+    cond do
+      result == :ok ->
+        :ok
+
+      skip? ->
+        IO.puts("""
+
+        ****************************************************************
+        WARNING: the image check FAILED (see above), but SKIP_IMAGE_CHECK=1
+        is set, so this deploy goes on anyway. Photos in the formats
+        listed above may be refused for everyone until the Dockerfile's
+        libvips is fixed and deployed again.
+        ****************************************************************
+        """)
+
+        :ok
+
+      true ->
+        raise "Image check FAILED, see above. " <>
+                "In an emergency: docs/deploy.md §6, \"Deploying past a failed photo check\"."
+    end
+  end
+
+  defp app_running? do
+    Enum.any?(Application.started_applications(), fn {app, _description, _version} ->
+      app == @app
+    end)
+  end
+
+  # Prints libvips' version and the result of each check (all of them
+  # always run). Returns :ok if all passed, :failed otherwise.
+  defp run_image_checks do
+    IO.puts("libvips version: #{Vix.Vips.version()}")
+
+    readers_ok? = check_open_formats()
+    heic_ok? = check_heic_decoding()
+
+    if readers_ok? and heic_ok? do
+      :ok
+    else
+      :failed
+    end
+  end
+
+  # Part of run_image_checks/0: prints the result, returns true if all
+  # is well.
+  defp check_open_formats do
+    accepted = ArtsyNeighbor.Images.accepted_formats()
+    open = ArtsyNeighbor.Images.open_formats()
+
+    if open == accepted do
+      IO.puts("Photo readers open: #{inspect(open)}, all others blocked: OK")
       true
     else
       IO.puts(
-        "Untrusted formats (SVG, PDF, ...) blocked: NO (or can't tell). " <>
-          "Is VIPS_BLOCK_UNTRUSTED=1 set in the Dockerfile?"
+        "Photo readers open: #{inspect(open)}, expected exactly #{inspect(accepted)}: FAILED"
       )
+
+      missing = accepted -- open
+
+      if missing != [] do
+        IO.puts("  This libvips has no reader for #{inspect(missing)}.")
+      end
 
       false
     end
   end
 
-  # Part of image_support/0: prints the result, returns true if all is well.
+  # Part of run_image_checks/0: prints the result, returns true if all
+  # is well.
   defp check_heic_decoding do
     sample = Application.app_dir(@app, "priv/image_check/check.heic")
 

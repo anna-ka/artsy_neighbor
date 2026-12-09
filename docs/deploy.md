@@ -299,8 +299,16 @@ are faster thanks to cached layers):
    was 104 MB.
 3. The image is pushed to `registry.fly.io/$APP`.
 4. `release_command` (`/app/bin/migrate`) runs in a temporary Machine.
-   If a migration fails, the deploy stops and the old version keeps
-   running.
+   It first checks the new image's photo support (since 2026-12-09:
+   libvips has readers for all our photo formats, blocks all others,
+   and decodes iPhone HEIC photos; it prints `Photo readers open: ...`
+   and `HEIC decode: OK`), then runs the migrations. If either fails,
+   the deploy stops and the old version keeps running. An
+   "Image check FAILED" means the new image's libvips changed (usually
+   a Debian update in the Dockerfile's base image): see what the lines
+   above it say, and fix the Dockerfile before deploying again. If an
+   urgent fix can't wait for that, see §6, "Deploying past a failed
+   photo check".
 5. The app Machine is created (first time) or updated, and started.
 
 Expected harmless lines in the app's log: `Failed open sctp dynamic
@@ -475,6 +483,34 @@ working.
    what the app is saying, like the terminal where `mix phx.server`
    runs on the Mac. (`fly ssh console` is not for this: it opens a
    command prompt inside the Machine, not the website.)
+
+### Deploying past a failed photo check *(emergency only; not yet tried)*
+
+Every deploy first checks the new image's photo support (§4.5). If
+that check fails ("Image check FAILED") but an urgent fix must go live
+anyway (e.g. a security fix), and the photo problem can wait:
+
+```
+fly deploy --ha=false -e SKIP_IMAGE_CHECK=1
+```
+
+- The checks still run and print their results, then a box with
+  "WARNING: the image check FAILED ... SKIP_IMAGE_CHECK=1 is set" shows
+  that the setting arrived, and the deploy goes on. Look for that box
+  in the deploy's output; without it the setting didn't reach the
+  check.
+- Photos in the format the check named (usually HEIC) may then be
+  refused for everyone until the Dockerfile is fixed.
+- It doesn't help when libvips can't block readers at all (the output
+  says "Could not block libvips' other file readers"): the app would
+  refuse to start with that image, so the deploy still stops.
+- The setting should hold for this one deploy only: each deploy
+  builds its settings from `fly.toml` plus its own `-e` options, so
+  the next `fly deploy` without `-e SKIP_IMAGE_CHECK=1` checks again.
+  The first time it's used, confirm with `fly config env` after that
+  next normal deploy that `SKIP_IMAGE_CHECK` is no longer listed, and
+  note the result here.
+- Then fix the Dockerfile and deploy normally.
 
 ### Look-only commands (safe to run any time)
 

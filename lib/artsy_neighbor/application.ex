@@ -7,6 +7,11 @@ defmodule ArtsyNeighbor.Application do
 
   @impl true
   def start(_type, _args) do
+    # Before anything can open a photo: libvips may use only the readers
+    # of the formats we accept (audit S-11). Raises, so the app doesn't
+    # start, if libvips can't block the others.
+    ArtsyNeighbor.Images.allow_only_accepted_formats()
+
     children = [
       ArtsyNeighborWeb.Telemetry,
       ArtsyNeighbor.Repo,

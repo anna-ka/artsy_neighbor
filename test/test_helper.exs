@@ -23,28 +23,7 @@ heic_exclude =
     [:heic]
   end
 
-# Tests tagged :untrusted_blocked check that libvips refuses the formats
-# it doesn't trust (SVG, PDF, ...). That needs VIPS_BLOCK_UNTRUSTED=1 in
-# the environment the tests started from (~/.zshenv, see the README's
-# "Machine setup"; the server gets it from the Dockerfile). Decided from
-# the variable, not from libvips' behaviour, so that with the variable
-# set the tests run and fail if libvips still doesn't block. Without it
-# they are skipped, with a note so it's noticed.
-untrusted_exclude =
-  if System.get_env("VIPS_BLOCK_UNTRUSTED") == "1" do
-    []
-  else
-    IO.puts(
-      "Note: VIPS_BLOCK_UNTRUSTED isn't set in this shell, so the " <>
-        ":untrusted_blocked tests are skipped (see the README's \"Machine setup\")."
-    )
-
-    [:untrusted_blocked]
-  end
-
-# One call: a second ExUnit.configure(exclude: ...) would replace the
-# first list, not add to it.
-ExUnit.configure(exclude: heic_exclude ++ untrusted_exclude)
+ExUnit.configure(exclude: heic_exclude)
 
 ExUnit.start()
 Ecto.Adapters.SQL.Sandbox.mode(ArtsyNeighbor.Repo, :manual)

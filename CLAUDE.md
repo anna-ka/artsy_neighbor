@@ -98,7 +98,10 @@ mix phx.server           # dev server
 - Buyer order history: `lib/artsy_neighbor_web/live/order_live/index.ex`, `detail.ex`
 - Admin artist management: `lib/artsy_neighbor_web/live/admin_artist_live/index.ex`
 - Layouts: `lib/artsy_neighbor_web/components/layouts.ex`
-- Photos: `lib/artsy_neighbor/images.ex` (check, resize, store; `Images.url/2`),
+- Photos: `lib/artsy_neighbor/images.ex` (check, resize, store; `Images.url/2`;
+  libvips may use only the readers of our formats, set once at startup by
+  `Images.allow_only_accepted_formats/0` and checked before every deploy
+  by `Release.migrate/0` — never call it again while the app runs),
   `lib/artsy_neighbor/storage.ex` + `storage/local.ex`,
   `lib/artsy_neighbor/images/limiter.ex`,
   `lib/artsy_neighbor/images/prepared_folders.ex` (temporary folders of

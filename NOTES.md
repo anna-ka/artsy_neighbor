@@ -1231,19 +1231,19 @@ which is mechanical and done once, up front.
         day) has `Vix.Vips.allow_loaders/1`, which blocks every
         reader except the formats given (call it once at startup).
         That would also block GIF and the "matrix" reader, and work
-        without the environment variable. Not done yet; to decide
-        (check that the Ultra HDR `uhdrload` and HEIC readers are
-        among the allowed ones).
+        without the environment variable. *Done 2026-12-09, see
+        step 8 item 4 below.*
         libvips reads the variable when it starts, from the real
         environment: `System.put_env` doesn't reach it (it changes
         only Erlang's own copy), so on the Mac it's
         `export VIPS_BLOCK_UNTRUSTED=1` in `~/.zshenv` (README; not
-        `~/.zshrc`, which only typed-into terminals read). Without it
-        the `:untrusted_blocked` test is skipped with a note; with it
-        the test runs and fails if libvips doesn't block.
-        `Images.untrusted_formats_blocked?/0` asks the SVG reader
-        directly and counts only "operation is blocked" as blocked. It
-        is checked by that test and by `Release.image_support/0`
+        `~/.zshrc`, which only typed-into terminals read). Until
+        2026-12-09 (item 8.4 replaced them): without it
+        the `:untrusted_blocked` test was skipped with a note; with it
+        the test ran and failed if libvips didn't block.
+        `Images.untrusted_formats_blocked?/0` asked the SVG reader
+        directly and counted only "operation is blocked" as blocked. It
+        was checked by that test and by `Release.image_support/0`
         (on Fly with `rpc`, so the running site's libvips is asked),
         which runs both its checks and then fails if either did
         (`docs/tigris.md` §5). Checked in the Docker image built on
@@ -1354,8 +1354,54 @@ which is mechanical and done once, up front.
              review, the pending-review badge and the "Pending" label
              count the order again while its review window is open.
              That is how it should be: they can still write one.
-        4. **S-11 follow-up:** allow only our photo formats with
-           `Vix.Vips.allow_loaders/1` (vix 0.44), see item 7.
+        4. *DONE 2026-12-09:* **S-11 follow-up:** libvips may use only
+           the readers of our photo formats. When the app starts,
+           `Images.allow_only_accepted_formats/0` (called first thing
+           in `ArtsyNeighbor.Application`) calls
+           `Vix.Vips.allow_loaders/1` with JPEG, PNG, WebP, TIFF and
+           HEIF (HEIC + AVIF); every other reader is blocked, so GIF,
+           the text "matrix" format, SVG, PDF, ... are refused when the
+           file is opened, before their parsers see it.
+           `check_format/2` stays as a second check, and so does
+           `VIPS_BLOCK_UNTRUSTED` (Dockerfile, `~/.zshenv`), which
+           costs nothing; the `:untrusted_blocked` test tag and
+           `Images.untrusted_formats_blocked?/0` are gone (with all
+           other readers blocked they no longer tell anything).
+           *Her decisions:*
+           - **Ultra HDR's own reader (`uhdrload`) is left out**, as
+             long as such photos are opened by the plain JPEG reader
+             (they are: checked on the Mac, and a test checks it). The
+             Mac now behaves like Fly (libvips 8.16 has no Ultra HDR
+             reader), the Ultra HDR library never sees a stranger's
+             file, and the special Ultra HDR code in `images.ex`
+             (`thumbnail_input/2`) went away.
+           - **If a format has no reader** in this libvips (e.g. a
+             Debian update drops HEIC), the app still starts, with a
+             warning in the log, and refuses those photos. If libvips
+             can't block readers at all, the app refuses to start.
+           - **A bad image never goes live:** `Release.migrate/0`
+             (Fly's `release_command`) first runs
+             the private `check_images_before_deploy/0`: our five
+             readers open and all others blocked, and HEIC decodes. If
+             not, it raises, the deploy stops before the migrations, and
+             the old version keeps running (`docs/deploy.md` §4.5).
+             Private so it can't be run inside the live site with `rpc`
+             (it re-blocks the readers, which would disturb an upload).
+             *Emergency escape hatch* (her /code-review): a deploy given
+             `SKIP_IMAGE_CHECK=1` still runs and prints the checks, but
+             a failure only prints a loud warning, so an urgent fix
+             unrelated to photos isn't held back
+             (`fly deploy --ha=false -e SKIP_IMAGE_CHECK=1`, `docs/deploy.md`
+             §6, "Deploying past a failed photo check"). Not tried on
+             Fly yet.
+             `Release.image_support/0` prints the same lines ("Photo
+             readers open: ...").
+           On the Mac the tests check the same (a missing reader after
+           a Homebrew update fails `mix test`). Checked with a
+           throwaway script: the five formats and Ultra HDR open, GIF,
+           matrix and SVG don't; `profile_load` (the sRGB colour
+           profile `thumbnail` uses) isn't a file reader and stays
+           open.
         The audit's other open findings (S-13 to S-18, C-11, C-13,
         C-14, E-1 to E-5) come after these; details in the audit
         (`docs/private/`).
@@ -1468,6 +1514,31 @@ which is mechanical and done once, up front.
    Elixir that groups crashes and sends alerts. Ideally one simple
    setup, not three tools. Fits with real outgoing mail (above),
    since the alerts need mail too.
+   *Added 2026-12-09 (developer's request):* **warnings must reach the
+   admin loud and clear**, not only errors. Some problems are logged
+   as warnings and the site keeps running, so nobody would notice:
+   e.g. at startup, "libvips has no reader for [:heif]" (iPhone
+   photos then refused for everyone; S-11 follow-up, step 2 item 8.4),
+   "this server's libvips can't decode HEIC", "a photo waited too
+   long for a processing slot", an order change undone after a
+   deadlock (`grep -rn Logger.warning lib` lists them all). Decide
+   which warnings alert (probably all `Logger.warning` and above, at
+   first), how (email, phone notification), and how to keep it from
+   becoming noise (one alert per kind, not per line). Perhaps also a
+   banner on the admin pages for the most important ones.
+   *Added 2026-12-09:* **a health check for Fly** (developer's request,
+   not urgent). `fly.toml` has none, and with one Machine `fly deploy`
+   replaces the running version in place: a new version that starts
+   but then fails (crashes after start, can't reach the database)
+   takes the site down until the previous image is deployed again
+   (`docs/deploy.md` §6, "Rolling back"). The image check in the
+   `release_command` (step 2 item 8.4) only covers photo support.
+   Needed: an `[[http_service.checks]]` entry (and a cheap page or
+   plug for it to call, e.g. `/health`, answering without the site
+   password), and a deploy strategy where the old version keeps
+   running until the new one passes (check what Fly offers for a
+   single Machine, e.g. `strategy = "bluegreen"`, and what it costs).
+   Check how it fits with `auto_stop_machines` (a sleeping Machine).
 6. **Developer's own rehearsal** on the deployed site, as vendor, buyer,
    and admin; fix what turns up. Then **invite testers**.
    *Added 2026-12-03 (after S-10):* before testers, check what is

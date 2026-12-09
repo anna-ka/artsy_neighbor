@@ -29,8 +29,9 @@ and Postgres.app:
   Mac behaves like the server, whose Dockerfile sets it), also in
   `~/.zshenv`: `export VIPS_BLOCK_UNTRUSTED=1`. It must be in the real
   environment before the app starts; Elixir's `System.put_env` can't
-  set it. Without it the tests tagged `:untrusted_blocked` are skipped
-  (`mix test` says so at the start).
+  set it. It's a second layer: the app itself lets libvips use only the
+  readers of our photo formats when it starts
+  (`Images.allow_only_accepted_formats/0`), and the tests check that.
 * **Tailwind on macOS 27**: the downloaded binary must be re-signed
   after every fresh download, or macOS kills it and the stylesheet
   silently stops rebuilding:

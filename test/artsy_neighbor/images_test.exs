@@ -76,14 +76,6 @@ defmodule ArtsyNeighbor.ImagesTest do
     Local.path_for(key <> "/" <> file_name, visibility)
   end
 
-  # Whether this libvips has an Ultra HDR reader. Vix makes one function
-  # per libvips operation, from the libvips it was compiled with, so
-  # `uhdrload` exists only where libvips has it.
-  defp ultra_hdr_reader? do
-    Code.ensure_loaded!(Vix.Vips.Operation)
-    function_exported?(Vix.Vips.Operation, :uhdrload, 2)
-  end
-
   defp metadata_field_names(path) do
     {:ok, names} = path |> Image.open!() |> Vix.Vips.Image.header_field_names()
     names
@@ -109,6 +101,35 @@ defmodule ArtsyNeighbor.ImagesTest do
 
   # --- Formats -----------------------------------------------------------
 
+  # The app blocked libvips' other readers when it started
+  # (Images.allow_only_accepted_formats/0, called by
+  # ArtsyNeighbor.Application). The tests don't call it again: during
+  # the call every reader is briefly blocked, which would disturb the
+  # tests running at the same time.
+  describe "Readers" do
+    test "libvips can use the readers of exactly our formats" do
+      # Also fails if this libvips has no reader for one of them, e.g.
+      # after a Homebrew update built without HEIC.
+      assert Images.open_formats() == [:heif, :jpeg, :png, :tiff, :webp]
+      assert Images.open_formats() == Images.accepted_formats()
+    end
+
+    test "a file in another format is refused as soon as it's opened", %{dir: dir} do
+      gif = make_test_photo(dir, "photo.gif")
+
+      # libvips' text "matrix" format: a size, then the numbers.
+      matrix = Path.join(dir, "photo.mat")
+      File.write!(matrix, "2 2\n1 2\n3 4\n")
+
+      svg = Path.join(dir, "photo.svg")
+      File.write!(svg, ~s(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>))
+
+      for path <- [gif, matrix, svg] do
+        assert {:error, _reason} = Image.open(path), "#{Path.basename(path)} was opened"
+      end
+    end
+  end
+
   describe "process_upload/3 accepts" do
     for file_name <- ["photo.jpg", "photo.png", "photo.webp", "photo.tif"] do
       test file_name, %{dir: dir, folder: folder} do
@@ -130,13 +151,18 @@ defmodule ArtsyNeighbor.ImagesTest do
 
     test "an Ultra HDR photo (Android): the ordinary picture is kept, the gain map isn't",
          %{folder: folder} do
-      # Where libvips reads Ultra HDR, check the test photo really
-      # carries a gain map to begin with. Elsewhere libvips sees a plain
-      # JPEG and can't show the gain map.
-      if ultra_hdr_reader?() do
-        assert {:ok, _bytes} =
-                 Vix.Vips.Image.header_value(Image.open!(@uhdr_fixture), "gainmap-data")
-      end
+      # Check the test photo really is Ultra HDR to begin with. libvips
+      # can't tell us (its Ultra HDR reader is blocked, see the
+      # "Readers" tests above), so we look at the file's bytes: the
+      # gain map is a second JPEG inside the file, after the photo, so
+      # there are two JPEG start markers (FF D8 FF); an "MPF" note
+      # (Multi-Picture Format) says where it is; and the gain map is
+      # described by the ISO 21496-1 standard, whose name is in the
+      # file. (A plain JPEG, like @site_image, has none of the three.)
+      bytes = File.read!(@uhdr_fixture)
+      assert length(:binary.matches(bytes, <<0xFF, 0xD8, 0xFF>>)) >= 2
+      assert String.contains?(bytes, "MPF" <> <<0>>)
+      assert String.contains?(bytes, "urn:iso:std:iso:ts:21496:-1")
 
       key = process_and_check(@uhdr_fixture, folder)
 
@@ -168,18 +194,10 @@ defmodule ArtsyNeighbor.ImagesTest do
       assert_in_delta stored_average, plain_average, 1.0
     end
 
-    test "the Ultra HDR test photo is opened as Ultra HDR where libvips can" do
-      # So the test above really goes through `uhdrload` on such a
-      # libvips (8.18 or newer, built with libultrahdr). Any other
-      # libvips opens the same file as a plain JPEG.
-      expected_loader =
-        if ultra_hdr_reader?() do
-          "uhdrload"
-        else
-          "jpegload"
-        end
-
-      assert {:ok, ^expected_loader} =
+    test "an Ultra HDR photo is opened by the plain JPEG reader" do
+      # Its own reader (only in libvips 8.18 or newer) is blocked, see
+      # @accepted_formats in images.ex, so the Mac behaves like Fly.
+      assert {:ok, "jpegload"} =
                Vix.Vips.Image.header_value(Image.open!(@uhdr_fixture), "vips-loader")
     end
   end
@@ -310,7 +328,7 @@ defmodule ArtsyNeighbor.ImagesTest do
                Images.process_upload(path, "not-a-photo.jpg", folder)
     end
 
-    test "a format we don't accept (GIF), even though libvips can read it",
+    test "a format we don't accept (GIF), although libvips has a reader for it",
          %{dir: dir, folder: folder} do
       path = make_test_photo(dir, "photo.gif")
 
@@ -318,17 +336,9 @@ defmodule ArtsyNeighbor.ImagesTest do
                Images.process_upload(path, "photo.gif", folder)
     end
 
-    # Runs only with VIPS_BLOCK_UNTRUSTED=1 in the environment the tests
-    # started from (~/.zshenv, README; the Dockerfile on the server),
-    # otherwise skipped, see test_helper.exs. Without it, libvips would
-    # open this with its SVG parser and only our format check would
-    # refuse it afterwards.
-    @tag :untrusted_blocked
     test "an SVG renamed to .jpg: libvips refuses to open it at all, " <>
            "so the SVG parser never sees it",
          %{dir: dir, folder: folder} do
-      assert Images.untrusted_formats_blocked?()
-
       path = Path.join(dir, "photo.jpg")
 
       File.write!(
@@ -513,9 +523,8 @@ defmodule ArtsyNeighbor.ImagesTest do
       refute Images.big_photo?("pngload", 5000, 4000)
     end
 
-    test "JPEG, Ultra HDR and WebP are never big: read a strip at a time, or shrunk while read" do
+    test "JPEG and WebP are never big: read a strip at a time, or shrunk while read" do
       refute Images.big_photo?("jpegload", 8064, 6048)
-      refute Images.big_photo?("uhdrload", 8160, 6144)
       refute Images.big_photo?("webpload", 8064, 6048)
     end
   end

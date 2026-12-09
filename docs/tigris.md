@@ -219,8 +219,10 @@ Then:
    ```
    fly ssh console -C "/app/bin/artsy_neighbor rpc 'ArtsyNeighbor.Release.image_support()'"
    ```
-   Expect `HEIC decode: OK` (and, since audit S-11, `Untrusted formats
-   (SVG, PDF, ...) blocked: yes`). `rpc` asks the running site's own
+   Expect `HEIC decode: OK` (and, since audit S-11, `Photo readers
+   open: [:heif, :jpeg, :png, :tiff, :webp], all others blocked: OK`;
+   until 2026-12-09 that line was `Untrusted formats (SVG, PDF, ...)
+   blocked: yes`). `rpc` asks the running site's own
    libvips, so the Machine must be awake (open the site first,
    `docs/deploy.md` §5). (Until 2026-12-03 this said `eval`, which
    starts a separate copy of the app from the ssh session.) *2026-11-15: `libvips version: 8.16.1`,
@@ -323,11 +325,14 @@ docker run --rm \
   artsy-neighbor-check /app/bin/artsy_neighbor eval 'ArtsyNeighbor.Release.image_support()'
 ```
 
-It also checks that libvips refuses the file formats it doesn't trust
-(SVG, PDF, ...; `VIPS_BLOCK_UNTRUSTED` in the Dockerfile, audit S-11).
-A good run prints "Untrusted formats (SVG, PDF, ...) blocked: yes" and
-"HEIC decode: OK". Both checks always run and print their result; if
-either failed, the run ends with "Image check FAILED". Here it's `eval`,
+It also checks that libvips can use the readers of exactly our photo
+formats and no other (audit S-11; `Images.allow_only_accepted_formats/0`,
+which the check calls first, as the app does when it starts). A good
+run prints "Photo readers open: [:heif, :jpeg, :png, :tiff, :webp], all
+others blocked: OK" and "HEIC decode: OK". Both checks always run and
+print their result; if either failed, the run ends with "Image check
+FAILED". (Since 2026-12-09 every `fly deploy` runs the same checks
+before the migrations, `docs/deploy.md` §4.5.) Here it's `eval`,
 since no site is running in this container; on Fly it's `rpc` (§3.5).
 
 The `-e` values are dummies: the release only checks that they exist;
