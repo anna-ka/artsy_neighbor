@@ -47,6 +47,18 @@ NOTES around it. Their feedback is expected to change the picture.
    estimating the list and accepting the date.
 4. The result replaces "Order of work" below.
 
+**Progress:** step 1 drafted 2026-12-09 in
+`docs/plans/2026-12-09-first-test-round-triage.md`. Decided 2026-12-10:
+**three rounds** (~10 friends and family → 20–30 artists she doesn't
+know → public launch, feedback worked in between); real mail from
+`localpalette.ca` before the first round; ~10 sample profiles clearly
+marked as not real, plus her own and probably her daughter's real
+profiles; testers' data wiped by default but saved first as
+"tester seeds", so a tester who asks gets their profile back as
+inactive; admin tools after the first round (tentative), definitely
+before the second. Next: her walk-through (step 2); its findings go
+into the triage doc's "UI gaps" section.
+
 **Known blocker to check first:** registration sends a confirmation
 email (`UserLive.Registration`), and on Fly sending always fails (no
 real mail yet). Check whether a new tester can get in at all; if not,
@@ -1680,8 +1692,7 @@ working on the code should keep in mind.
   contain `"delivery"` but nothing in the UI lets a buyer choose it, and
   `complete_pickup/2` has no delivery clause. Not planned for initial launch.
 - **No real payment processing yet.** Charge/refund functions are `Logger`
-  stubs; a `payment_method` field (cash/Interac) is planned but not yet on the
-  `Order` schema.
+  stubs. The plan is card payment through the site (see #3).
 - **Flagging: reporting works; admin moderation doesn't yet.**
   Buyers/vendors can report a rogue vendor, product, or buyer via
   `/flag/:subject_type/:subject_id` (`FlagLive.New`) — see
@@ -1881,8 +1892,17 @@ working on the code should keep in mind.
    calls them; confirmed no `/admin/reviews` route exists today.
 2. **Email scaffolding** — buyer gets a completion link by email when the
    vendor schedules pick-up (Swoosh is already in the project).
-3. **Payment options** — cash or Interac at the door; needs a
-   `payment_method` field on orders.
+3. **Payments** (direction changed 2026-12-11) — **card payment
+   through the site is the normal way**, likely Stripe Connect. The
+   site takes its fee, and the card is a minimal safety check (her
+   terms require people to use their own card). Cash or e-transfer at
+   pick-up isn't encouraged or built for: the site loses its fee, and
+   the safety check is skipped. Steps (triage doc,
+   `docs/plans/2026-12-09-first-test-round-triage.md`): a payment plan
+   doc and payment questions for the first round's friends; Stripe's
+   test mode in the second round; the real integration before launch
+   (a big chunk of work). Exploring cash / e-transfer with the artist
+   sending the site its fee: later, after launch.
 4. **Payment scaffolding** — `Logger` stubs for `charge_buyer`,
    `charge_platform_fee`, `issue_refund` (Stripe drops in later).
 5. **Styling pass** — deferred; do a dedicated design-mockup session

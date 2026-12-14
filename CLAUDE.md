@@ -47,8 +47,13 @@ This shapes a few things worth keeping in mind while working on it:
   on a single delete's result); soft deletes keep the files.
   User has `suspend_user/1`, `soft_delete_user/1` and `restore_user/1`
   but no hard delete (see the User schema note below).
-- **Payments aren't live yet.** Right now this is cash/Interac-at-pickup in design;
-  Stripe-shaped functions are stubbed with `Logger` calls until that's wired in.
+- **Payments aren't live yet.** The plan (decided 2026-12-11) is card
+  payment through the site, likely Stripe Connect: the site takes its
+  fee, and the card is a minimal safety check. Cash or e-transfer at
+  pick-up is not encouraged and not built for (maybe later, see
+  `NOTES.md`). A payment plan doc comes before any code (see
+  `docs/plans/2026-12-09-first-test-round-triage.md`). Stripe-shaped
+  functions are stubbed with `Logger` calls until then.
 
 ## Roles & routing
 
