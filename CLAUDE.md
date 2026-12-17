@@ -13,7 +13,7 @@ in various cities in Canada.
 
 Victoria's population skews older: many artists on the site will be over
 60, a good share over 50, and likely most over 40. UI should be intuitive
-and easy rather than flashy — see the design principles under step 1 of
+and easy rather than flashy — see the design principles under
 "Order of work" in `NOTES.md`.
 
 The developer working on this project is a professional researcher in natural
@@ -89,6 +89,14 @@ mix test                # runs ecto.create/migrate --quiet first, then the suite
 mix precommit           # compile --warnings-as-errors, deps.unlock --unused, format, test — run before committing
 mix phx.server           # dev server
 ```
+
+On macOS 27 the Tailwind binary that `mix tailwind.install` downloads
+into `_build/` has an invalid code signature and is killed on start
+(exit 137): the stylesheet silently stops rebuilding while pages still
+load the old `app.css`. After every fresh download (a Tailwind version
+bump, a deleted `_build/`): `codesign --force -s - _build/tailwind-macos-arm64*`,
+check with `codesign -v _build/tailwind-macos-arm64`. Not an issue on
+Fly (Linux).
 
 ## Key file paths
 
@@ -289,7 +297,10 @@ NOTES.md:
 - `status` — `:active` | `:inactive` | `:removed`, default `:inactive`;
   `status_changed_at` auto-set on change
 - `delivery_options` — `{:array, :string}`, default `["pickup"]`;
-  `delivery_info` — map, keys match `delivery_options`, values are note strings
+  `delivery_info` — map, keys match `delivery_options`, values are note strings.
+  Delivery exists only in the database: nothing lets a buyer choose it,
+  and `Orders.complete_pickup/3` has no delivery clause (not planned for
+  launch).
 - `onboarding_complete` — bool, set true on final profile save
 - `homepage`, `instagram`, `facebook` — optional URL strings
 - Four changesets: `registration_changeset` (step 1 only), `activation_changeset`
@@ -442,6 +453,10 @@ per-product review. See `lib/artsy_neighbor/reviews.ex`.
   `order_id`+`product_id` for product reviews, would otherwise block it) — see `save_new_review/3`.
   It counts as writing a new review: the review window must be open, and
   the edit window starts again. Never for a row with `removed_by_admin`.
+- Reports (`Flag`): people can report a vendor, work, buyer or artist
+  review at `/flag/:subject_type/:subject_id` (`FlagLive.New`,
+  `Reviews.create_flag/1`). Reports are only stored: no admin page
+  shows them yet (planned in NOTES' order of work).
 
 **User** (`lib/artsy_neighbor/accounts/user.ex`)
 - `status` — `:active` | `:suspended` | `:removed`, default `:active`;
@@ -465,7 +480,8 @@ per-product review. See `lib/artsy_neighbor/reviews.ex`.
   `restore_artist/1` refuse (`{:error, :owner_not_active}`) while the
   owner's account isn't `:active`. No page calls these yet: console
   only, `Release.suspend_user/1`, `remove_user/1`, `restore_user/1`
-  (`docs/deploy.md` §6); admin button in step 4 of NOTES.
+  (`docs/deploy.md` §6); admin buttons come with the minimal admin
+  pages (first round, item 5 of "Order of work" in NOTES).
 - No hard delete. Several FKs to `users` (`orders.buyer_id`, the review
   `reviewer_id`s, `flags.reporter_id`, plus the polymorphic `"buyer"` flag
   subject) each need a product decision first. The likely future direction is

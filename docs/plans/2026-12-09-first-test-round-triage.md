@@ -1,5 +1,10 @@
 # Triage of NOTES for the test rounds (draft, 2026-12-09, updated 2026-12-10)
 
+> **Done 2026-12-17:** this triage became the new "Order of work" in
+> `NOTES.md`, which is now the list to keep up to date. This file is
+> kept for the reasons behind the sorting, her decisions, and the
+> walk-through notes ("W6") the items came from.
+
 Step 1 of "Re-planning for the first test round" in `NOTES.md`. Every
 open item in `NOTES.md` and the audit's open findings (`docs/private/`),
 sorted by when it's needed. **Claude's draft, corrected by the

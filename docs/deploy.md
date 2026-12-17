@@ -33,7 +33,8 @@ Browser ──HTTPS──▶ Fly proxy ──▶ app Machine (an-preview-g3ukxp,
 | Database app | `an-preview-g3ukxp-db` | unmanaged Fly Postgres, image `flyio/postgres-flex:17` |
 | Region | `sjc` (San Jose) | Fly no longer offers Seattle; the database must be in the same region as the app |
 
-**Why these choices** (details in `NOTES.md`, "Order of work" step 2):
+**Why these choices** (details in step 2 of the old order of work,
+`docs/plans/2026-09-25-old-order-of-work.md`):
 
 - **Hard-to-guess name + site-wide password.** The developer's own
   domain is deliberately not used yet. Every request, including
@@ -59,8 +60,8 @@ separate runbook **`docs/tigris.md`**.
 
 - **No email.** The mailer is still the dev "Local" adapter, which is
   off in production. Registering, email log-in links and anything else
-  that sends mail fails. Log in with email + password. (Real email:
-  "Order of work" step 5.)
+  that sends mail fails. Log in with email + password. (Real email: the
+  first item of "Order of work" in `NOTES.md`.)
 - **Uploaded photos were lost on every deploy and restart** until
   photos moved to Tigris (`docs/tigris.md`, 2026-11). The app
   Machine's disk is rebuilt from the image each time.
@@ -372,7 +373,7 @@ Leave with Ctrl+C twice, then `exit`.
 
 **If the account already exists** because you registered on the site
 first: registration saves the user but then crashes on the
-confirmation email (see `NOTES.md`, Known bugs), so the user stays
+confirmation email (see `NOTES.md`, "Details", first round), so the user stays
 unconfirmed and has no password. Instead of the `Repo.insert!` line
 above, finish that account (find its id with the check below):
 
@@ -792,7 +793,8 @@ data, Fly's snapshots are enough, plus a manual dump before anything
 risky (a migration, the Postgres 18 move). Where regular backups
 should live (probably not only the laptop), how often, and how many
 to keep gets decided together with Neon vs. our own Postgres and with
-image storage on Tigris (`NOTES.md`, "Order of work" step 2 c).
+image storage on Tigris (step 2 c of the old order of work,
+`docs/plans/2026-09-25-old-order-of-work.md`).
 
 ---
 
@@ -838,7 +840,7 @@ when it's done.
 
 ## 10. Before inviting testers (pointers to NOTES.md)
 
-- Real email (step 5), backups of the photo buckets (`docs/tigris.md`), backups
+- Real email (first round, item 1), backups of the photo buckets (`docs/tigris.md`), backups
   repeated with real data and a schedule decided (section 7 above).
 - Decide on one or two Machines (two needs clustering).
 - Managed Postgres or Neon instead of unmanaged, if worth the cost.
