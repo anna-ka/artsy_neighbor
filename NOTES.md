@@ -58,6 +58,17 @@ profiles; testers' data wiped by default but saved first as
 inactive; admin tools after the first round (tentative), definitely
 before the second. Next: her walk-through (step 2); its findings go
 into the triage doc's "UI gaps" section.
+*2026-12-17:* walk-through done and sorted into the triage doc
+(changes: basic logging and minimal admin pages move before the first
+round). **Target dates:** first round early–mid March 2027, second
+round late April–early May, launch June. The first round's list isn't
+cut: unpaid testers should see something fairly ready. Checkpoint end
+of January. Order for the first round agreed (mail + domain → bugs →
+header and phone layout → page by page → logging + minimal admin →
+sample profiles and database start-over), with long-lead work in
+parallel (accountant, payments in test mode, security reviewer); see
+the triage doc. Next: step 4, the triage becomes the new "Order of
+work" here, and the stale bullets go.
 
 **Known blocker to check first:** registration sends a confirmation
 email (`UserLive.Registration`), and on Fly sending always fails (no

@@ -17,6 +17,39 @@ there.
 
 Feedback from each round is worked in before the next.
 
+**Target dates (her decision, 2026-12-17):** first round early to mid
+March 2027; second round late April to early May; launch in June.
+The first round's list stays long on purpose: unpaid testers who are
+doing her a favour should see something fairly ready.
+
+**Checkpoint at the end of January 2027:** if behind, cut from the
+cosmetic items of the first round, never the blockers.
+
+**Order of work for the first round (agreed 2026-12-17):**
+1. **Mail and the domain** (`localpalette.ca`): they unblock
+   registration and onboarding, which she wants to try as soon as
+   possible. In parallel: ask the accountant the GST/PST question.
+2. **The bugs** found in the walk-through: menu category links, the
+   site password on the iPhone, conversations opening at the oldest
+   message, and the rest of that list.
+3. **Header and phone layout:** menu, font sizes, two per row on the
+   phone, tables as cards. They change every page, so they come before
+   the page-by-page work.
+4. **Page by page:** the dashboard's structure, onboarding, messages,
+   the new-work form, the home page, the lists.
+5. **Logging and the minimal admin pages.**
+6. **Last, just before the round:** the marked sample profiles,
+   starting the database over, her and her daughter's real profiles,
+   the note for friends.
+
+**Long-lead work, in parallel** (so June stays reachable):
+- The accountant's GST/PST answer: ideally in January; it shapes the
+  payment plan.
+- The payment integration (Stripe test mode) starts while the first
+  round is running; the second round needs it anyway.
+- Book the experienced developer for the security review (spring), and
+  perhaps a lawyer for the terms and privacy policy.
+
 How items were sorted. An item goes **before the first round** only if:
 - it stops a friend from getting in or from doing one of the five
   things we want to learn about (onboarding, their shop, messages, ...);
@@ -44,6 +77,11 @@ the law, a human security review, scale.
    profile restored (as an inactive profile).
 4. **Admin tools after the first round (tentative)**, the console being
    enough for friends. **Definitely before the second round.**
+   *Changed 2026-12-17 (walk-through W12):* minimal admin pages for
+   reviews, user accounts and reports before the first round; the full
+   tools before the second.
+5. *2026-12-17 (walk-through W11):* a basic but real logging setup
+   before the first round, not only before the second.
 
 ## UI gaps from the walk-through (to be filled in)
 
@@ -72,8 +110,227 @@ Suggested route, once on a phone and once on a laptop:
 For each page: what's confusing, ugly, too small, missing, or needs
 more than one try.
 
-Findings:
-- (her notes here)
+**Her findings** are in `docs/private/2026-12-11-UI-walk-through-anna.md`
+(done 2026-12-17, kept as she wrote it). Sorted below by Claude.
+"W6" means section 6 of her notes. "Adds to: ..." means it joins an
+item already in the lists further down, and the two are done together.
+
+### Two changes to the plan from the walk-through (her notes W11, W12)
+
+- **Logging moves into the first round**, in a basic but real form
+  (W11): friends will report "I clicked something and something strange
+  happened", and she needs to (A) know quickly that something happened
+  and how serious it is, (B) see what that person did, in a web page
+  rather than the command line, (C) put it right with little
+  disruption. For the first round: a hosted log and error service
+  (paying is fine), alert emails, ids on the log lines so "what did
+  user 12 do on Tuesday" is one search, and a written recipe for each
+  of A, B, C in `docs/deploy.md`. It also tests the setup before the
+  second round. Lots of explanation from Claude, step by step. The rest
+  of the logging item (alerts tuned, warnings, retention decided) stays
+  before the second round. Replaces "Find out how long Fly keeps logs"
+  under Checks.
+- **Minimal admin pages before the first round** (W12; this changes
+  decision 4): bare tables, like today's admin pages, to
+  - see reviews, flagged ones first, and clear the flag or remove the
+    review;
+  - see all user accounts and suspend / restore one (the functions
+    exist, console-only today);
+  - see reports about buyers and vendors, and clear the report or
+    suspend the account.
+  The full admin tools stay before the second round.
+
+### Bugs found (before the first round)
+
+- **The category links in the menu lead to an unfinished page** (W2).
+  They open `/categories/:id`, which only says "Products coming soon"
+  (`CategoryLive.Show`); the home page's category tiles open the works
+  list filtered by category, which works. Point the menu there too, and
+  remove or finish the unfinished page. *Checked in the code.*
+- **On the iPhone, logging in or out brings back the site password
+  prompt** (W5, W10, twice). The site password is the browser's own
+  password box (HTTP "basic auth"), not part of our log-in, so our
+  log-out shouldn't touch it; iPhone Safari seems to forget it. To
+  investigate. It only matters while the site password exists, but
+  friends would hit it at every log-in.
+- **A conversation on the phone opens at its oldest message**, not the
+  newest (W8).
+- **Dashboard on the phone:** the "Deactivate profile" button and "Your
+  profile is visible to the public" spill out of the card to the right
+  (W6).
+- **Tables on the phone are misaligned:** the works table (title over
+  the category, the status badge over another column, also misaligned
+  on the desktop), the sales table ("review pending" over the date),
+  the buyer's orders list (W6, W8). Adds to: #38 (works table doesn't
+  fit a phone). Likely one fix for all: on a phone, each row becomes a
+  small card.
+- **"Done, back to order" shows on the works' review page before the
+  reviews are saved** (W8).
+- **To check together:** asking to buy a work in a conversation that
+  had an old pending request seemed to drop the old one (W8). The code
+  adds the new work to the open order, and starts a new order only if
+  the old one is no longer open (cancelled or completed meanwhile).
+  Look at that conversation on the preview together.
+
+### Explained, no change needed (unless you want one)
+
+- "Create artist's profile" while logged out led, after log-in, to
+  editing your profile (W4): your account already has one, so the site
+  opened it. A new user would get the empty form.
+- Deleting a review brought no message inviting you to write it again
+  (W8): by design the order shows "Pending" again and the reminder dot
+  comes back while the 14 days are open, but no message is sent. Say
+  if you'd like one.
+- Deleting a collection (W6): already moves its works into the default
+  collection ("Uncategorized"), never archives them. Only the button's
+  confirmation could say so.
+- "Products 2 per row" is noted under the phone layout below.
+
+### Before the first round
+
+**Header and menu, every page** (adds to: "Nav strip cut off on small
+screens")
+- On the phone, the logo, search and two menu rows take ~40% of the
+  screen (W1, W6, W8). Leaner header: name under the logo, search next
+  to it with a magnifying-glass icon, a "hamburger" menu at the top
+  right for the account links (maybe categories too). Consider keeping
+  the menu fixed while scrolling (W8).
+- Menu order (W1): About us · Artists · Account · Your shop · Orders ·
+  Messages · Admin (when admin).
+- Font sizes are inconsistent (W1): menus small next to the hero text;
+  headings and their "see all" links differ, but not enough to look
+  meant. One consistent scale, in the design system.
+- On the phone, "All categories" in the menu should start at the left
+  edge (W1).
+- Logo polish and the favicon: the designer (W1). Adds to: the favicon
+  item.
+
+**Home page**
+- Replace the stock photos that carry watermarks: a paid Shutterstock
+  account (W1). *Watermarks look unfinished.* Check the sample works'
+  photos too.
+- Artist cards clickable anywhere, not only "Visit page" (W1).
+- "Show all categories" → "All categories", "See all artists" → "All
+  artists" (W1); on the phone maybe just "All", or the link under the
+  cards (W1).
+- Reword "How it works": it doesn't describe what really happens (W1).
+- "About us" leads nowhere (W1): write it, short. The tutorials and
+  videos for buying and selling: before the second round.
+- Footer: "Terms of Use" and "User agreement": what's the difference?
+  (W1) Keep one link; its real text comes with the privacy policy and
+  terms (before the second round).
+- Categories on the phone: scroll sideways like Popular artists? (W1)
+
+**Lists of works, categories, artists**
+- Too much space above the works on a category's works list (W2, W3):
+  drop "Back to categories", a smaller title, a compact search form that
+  can fold away. On the phone a whole screen comes before the first
+  work.
+- On the phone, two per row instead of one, on every list of works,
+  categories and artists (W3).
+
+**Onboarding (Q2)** (adds to: the light pass on #46)
+- "Step: -1" at the top (W4): already listed.
+- Step 1 in two visual parts (W4): **public information**, and
+  **information never shown, needed for registration, taxes and
+  safety**, with a short explanation: the terms (link) require
+  truthful information, no one else's name, and tax papers will be
+  issued for this name and address. *The tax wording waits for the
+  accountant's answer (payment plan doc).*
+- Step 3 ("Payment") text (W4): say plainly what will come here.
+  Careful with "you will enter your bank account": with Stripe, the
+  bank details go into Stripe's own page, never ours. Something like
+  "Here you'll set up how you get paid. Not available yet during the
+  test." Adds to: "decide what the Payment step says".
+- "Save Artist" → "Save artist profile" (W4).
+
+**Their shop: the dashboard (Q3)** (adds to: #38, #45)
+- **A top level for the dashboard** (W6, W8): first a choice of
+  sections (profile, announcement, works and collections, sales,
+  reviews), so sales aren't hidden under 40 works; the red dot for a
+  new sale should lead straight to it. A simple version now; the sales
+  and review summaries (#12) before the second round.
+- **"All works" and "Collections" as two sections** (W6), instead of
+  only works grouped by collection (for many artists, all under
+  "Uncategorized").
+- **A status filter** (W6): available and draft by default; archived,
+  unavailable etc. on choice. Already listed (#45).
+- **Changing a work's status** (W6), e.g. a column in the table.
+  Adds to: #45 / #16 (Restore now; the full set of statuses after
+  asking friends).
+
+**New work form (Q3)**
+- Show that the price is in Canadian dollars (W7).
+- Explain the difference between Description and Details (W7).
+- Show the character limits for title, description and details (W7).
+- "What do these buttons do" on the same line as the buttons (W7).
+
+**Messages and orders (Q4)**
+- **Title of a conversation** (W8): it looks like your own name. "Conversation
+  with <name>", the name linking to their profile.
+- **Who did what** (W8): the bubbles of order events ("Buyer requested",
+  "Vendor cancelled", "Pick-up scheduled") have one rounded and one
+  square side and a third colour, so it's unclear who did it. Her
+  idea: an event someone caused gets that person's bubble colour plus a
+  mark that it's an order event (e.g. the side line). The pick-up
+  message is written as if to the buyer, but shown to both as from the
+  site; it should read as sent by the vendor.
+- **The open-orders panel on the phone** looks like part of the
+  conversation (W8). Same pass.
+- **Pick-up time can be typed**, not only picked (W8). (The iPhone's
+  own date and time pickers work well.)
+- **The complete-purchase page** (W8): wording that can't be clicked
+  by accident, e.g. "Only press this if you have the work and are sure
+  you're buying it." "Pay" and "your card will be charged" come with
+  real payments.
+- Labels for reviews (W8): "Review this buyer" / "Review <name>", and
+  "What <name> says about you".
+- The order page on the phone is narrow and long (W8). Phone layout
+  pass.
+
+**Things to ask friends** (in their questions, rather than build now)
+- Is the list of conversations clear? (W8; she wasn't sure, because
+  she was using many accounts.)
+- Two red dots for a buyer after buying (Messages and Orders): is one
+  enough? (W8; unread-badge code, only with her OK.)
+
+### Before the second round
+
+- **Buyer's panel to add works from the chat** (W8), like the
+  vendor's, plus a search box in both panels for artists with dozens
+  of works (W8, "at the door"). Her own request now; it was "after, if
+  friends ask". Adds to: "a line telling the buyer how to buy".
+- **Reminder of a scheduled pick-up** shown somewhere (W8, low
+  priority).
+- **Reporting or reviewing the other person without a completed
+  order** (W8): rudeness, no answer, idle contact should have a path.
+  Today vendors can report a buyer they've had a message from, and
+  anyone can report an artist; reviews need a completed order. To
+  decide: reports only, or also reviews without an order.
+  Adds to: admin and moderation.
+- **One's own reviews in one place**, and a clearer way to edit them
+  (W8; not urgent).
+- **Year of birth and "I certify I'm at least 19"** in onboarding;
+  minors' shops run by a guardian (W4). With the terms.
+- **Mediums**: free text today. Keep it, or a fixed list / hierarchy
+  that helps search? (W4) A decision; friends' mediums will show what
+  people type.
+- **Artists choose their banner and round photo** (W1). Adds to: #35.
+- **How-tos and videos** for buying and selling, linked from About us
+  and "How it works" (W1).
+- **A search box on the categories page** on the phone (W3), if the
+  categories grow.
+
+### Before launch
+
+- **Refunds, and a short "undo" for the vendor** (W8): people will
+  press "complete" by mistake. Her idea: the vendor can roll a sale
+  back within a short time (an hour, or up to 12 hours), with the card
+  fee paid by the buyer, and before GST/PST is passed on. Goes into the
+  payment plan doc's questions now (first round, on paper), built with
+  real payments.
+- **Badge on the artist's profile: last logged in, and average time to
+  answer messages** (W9). Adds to: her "last logged in" item.
 
 ---
 
@@ -126,6 +383,7 @@ Findings:
   pick-up addresses unless they want to. *New item.*
 - Take a `pg_dump` of the preview before the round and at its end.
   *Cheap; the regular backups come before the second round.*
+- Make sure all dependencies are up to date. This needs to be somehow automated and done regularly. Ideally the sys admin shoudld receive reminders when a crucial update is needed or when au update has not been updated for a while.
 
 **What everyone sees first**
 - The name **LocalPalette** in the header, page titles (still "Artsy
@@ -139,7 +397,7 @@ Findings:
   second one): `autocomplete="off"`. *A few minutes; odd-looking.*
 - A clear message when someone types their username instead of their
   email at log-in (Known bugs). *Older friends will hit it.*
-- "Show password" on password fields (Deferred follow-ups). *Same.*
+- Option to "Show password" on password fields (Deferred follow-ups). *Same.*
 
 **Their artist page and photos (Q1, Q3)**
 - Work cards crop photos (#37): show the whole work. *Artists will be
@@ -152,6 +410,9 @@ Findings:
   Hide the tab, or add only the yes/no field. *It's untrue for
   friends who don't, and Q5 asks whether they want it at all.* Motto,
   returns policy, studio visits: after.
+
+  In fact, for commisions we need to add a tab to Onboarding asking what that page should say. Later we need a way to allow artists to bill for comissions through our system. But that is for much later, likely not even in the first release.
+
 - Full postal code shown on the artists list (#28): show only the
   first 3 characters everywhere, and fix the form's "visible to
   customers" label. *A friend's home block is visible to others.*
@@ -215,9 +476,8 @@ Findings:
 - One real Pixel or Samsung photo (Ultra HDR) uploaded on the preview
   (Deferred follow-ups; reword: since 2026-12-09 these open through
   the plain JPEG reader). *A friend's phone might be one.*
-- Find out how long Fly keeps logs and how to search them; write it
-  in `docs/deploy.md` (minimal part of the logging item, step 5).
-  *A friend may report a problem days later.*
+- ~~Find out how long Fly keeps logs~~: replaced by the basic logging
+  setup (walk-through, "Two changes to the plan").
 - Your own walk-through as a tester (step 2 of the re-planning; above).
 
 ---
@@ -245,6 +505,7 @@ Findings:
 - Admin category form rework (#40).
 - Tests for the admin pages (Deferred follow-ups).
 - Suspended user's reviews and messages stay visible (S-8 commit B).
+-For admin tools keep in mind: the admin is one person who also does everything for this site and for this company. So admin tools need to be exhaistive, intuitive and complate. An admin need to be able to see/block/unblock user accounts, see flags of reviews, products and users and quickly clear them or block them. An admin needs to be able to see a list of transactions in case of disputes or fraud or God forbid breach of user accounts and payments. 
 
 **Running the site** (step 5)
 - **Database and photo backups:** finalize and set up regular
