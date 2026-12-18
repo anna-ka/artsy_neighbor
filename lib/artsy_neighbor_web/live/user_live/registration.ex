@@ -130,9 +130,9 @@ defmodule ArtsyNeighborWeb.UserLive.Registration do
         RateLimit.record(:registration, ids)
 
         # The account exists either way; only the message differs.
-        # Sending can fail (on the deployed site it always does until
-        # real mail is set up); "Log in with email" sends a new
-        # confirmation link to an unconfirmed account later.
+        # Sending can fail (Postmark refuses it or can't be reached);
+        # "Log in with email" sends a new confirmation link to an
+        # unconfirmed account later.
         login_url = fn token -> url(~p"/users/log-in/#{token}") end
 
         socket =

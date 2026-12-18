@@ -6,8 +6,8 @@ companion to `docs/deploy.md` (the app and database) and
 `docs/tigris.md` (photos).
 
 **Status:** part 1 (Google Workspace, the mailbox people read) set up
-and checked 2026-12-17. Part 2 (Postmark, the mail the site sends) not
-started.
+and checked 2026-12-17. Part 2 (Postmark, the mail the site sends) in
+progress (§3).
 
 Never put a password, API token or secret in this file. They live in
 the services themselves, in Fly's secrets, and in the developer's
@@ -24,7 +24,7 @@ Testers, artists, buyers ──write to──▶ hello@ / anna@localpalette.ca
                                         Google Workspace (Gmail)
                                         the developer reads and answers here
 
-The site (Fly app) ──web API──▶ Postmark ──▶ the person's inbox      (part 2, not yet)
+The site (Fly app) ──web API──▶ Postmark ──▶ the person's inbox      (part 2)
   registration, log-in links,
   email change, review requests
 ```
@@ -42,7 +42,7 @@ The site (Fly app) ──web API──▶ Postmark ──▶ the person's inbox 
 |---|---|---|
 | Domain `localpalette.ca` | GoDaddy | registered there; GoDaddy also runs its DNS (nameservers `ns43`/`ns44.domaincontrol.com`) |
 | Mailbox | Google Workspace, Business Starter, monthly (Flexible) billing | signed up 2026-12-17; region Canada |
-| Users | `admin@localpalette.ca` (the first user, so the Workspace admin), `anna@localpalette.ca` | each paid user costs; 2-Step Verification on for both |
+| Users | `admin@localpalette.ca` (the first user, so the Workspace admin), `anna@localpalette.ca`, `hello@localpalette.ca` (added 2026-12-18 as a user, not an alias; see §4) | each paid user costs; 2-Step Verification on for admin@ and anna@ |
 | Admin console | https://admin.google.com, signed in as `admin@` | not in Gmail itself |
 
 **Privacy note** (for the privacy page): Business Starter can't choose
@@ -110,20 +110,116 @@ authentication**; it can take up to a day.
    `spf=pass`, `dkim=pass header.i=@localpalette.ca` and
    `dmarc=pass`. All three passed.
 
-## 3. Part 2: Postmark (not started)
+## 3. Part 2: Postmark (in progress, started 2026-12-18)
 
-To come: the account, the sender domain's DNS records (DKIM and a
-Return-Path CNAME), the Swoosh Postmark adapter in
-`config/runtime.exs`, the API token as a Fly secret, then the checks
-of #10 in `NOTES.md` (registration, log-in links, email change,
-review requests, with real inboxes).
+The site's own emails (log-in links, confirmations, email change,
+review requests) go out through Postmark. The sender is
+**`LocalPalette <hello@localpalette.ca>`** (her choice, 2026-12-18),
+set in one place: `ArtsyNeighbor.Mailer.sender/0`. Replies go to
+`hello@`, so **that address must exist in Google Workspace (§4)
+before this code is deployed** (as a user or an alias): otherwise a
+reply to a log-in or review email bounces.
+
+### 3.1 The account and the server
+
+1. Sign up at https://postmarkapp.com with `anna@localpalette.ca`,
+   company LocalPalette. Password in the Passwords app.
+2. A **Server** named `LocalPalette` (Postmark's word for one app's
+   sending setup). It has message streams: we use the **Default
+   Transactional Stream** (Swoosh sends there when none is named).
+   Never send newsletters or announcements through it.
+3. **New accounts are "pending approval":** until Postmark approves
+   the account by hand, it only sends to addresses at our own domain
+   (e.g. `anna@localpalette.ca`). Request approval from the account
+   page, describing the site and that only transactional mail goes
+   out.
+
+### 3.2 The sender domain and its DNS records
+
+Postmark → **Sender Signatures → Add Domain or Signature → Domain**,
+`localpalette.ca`. Postmark shows two records to add at GoDaddy (DNS →
+Add New Record). GoDaddy's **Name** field takes only the part before
+`.localpalette.ca`.
+
+| Type | Name (at GoDaddy) | Value | What it is |
+|---|---|---|---|
+| TXT | `20261218213250pm._domainkey` | `k=rsa;p=…` (a long public key) | DKIM: receivers check Postmark's signature on our mail with it |
+| CNAME | `pm-bounces` | `pm.mtasv.net` | Return-Path: bounces go back to Postmark, and SPF is checked on Postmark's servers, not on our `@` SPF record |
+
+Both added and **Verified** in Postmark 2026-12-18. Check from the terminal
+(Google's public DNS over HTTPS; plain `dig` is blocked in Claude's
+sandbox):
+
+```bash
+curl -s "https://dns.google/resolve?name=pm-bounces.localpalette.ca&type=CNAME"
+curl -s "https://dns.google/resolve?name=20261218213250pm._domainkey.localpalette.ca&type=TXT"
+```
+
+### 3.3 The app
+
+- `config/runtime.exs` (prod only): `Swoosh.Adapters.Postmark` with
+  `api_key` from the **`POSTMARK_API_KEY`** environment variable.
+  Required: without it the app refuses to start, with a message
+  pointing here. Dev keeps the local mailbox (`/dev/mailbox`), tests
+  the test adapter.
+- `config/prod.exs` already sets `Swoosh.ApiClient.Req`, which the
+  Postmark adapter uses to call Postmark's web API.
+
+### 3.4 The token on Fly
+
+Postmark → the server → **API Tokens** → copy the **Server API
+token** (not the Account token). Then, in the terminal, with the token
+still on the clipboard:
+
+```bash
+fly secrets set POSTMARK_API_KEY="$(pbpaste)"
+```
+
+`$(pbpaste)` puts in the clipboard's contents (type the command,
+don't paste it, or the clipboard no longer holds the token; spaces or
+a line break copied along are trimmed by `runtime.exs`), so the token never
+shows on screen or in the shell's history. Setting the secret
+restarts the Machines with the release already running, which doesn't
+use it yet. That is harmless; **set the secret before deploying the
+code**, or the new release won't start. Check it's there (names only,
+never the values): `fly secrets list`.
+
+### 3.5 Checks
+
+1. Before approval: register on the site with `anna@localpalette.ca`
+   (or log in with email); the email arrives, from LocalPalette
+   `<hello@localpalette.ca>`. In Gmail **⋮ → Show original**: `spf=pass`,
+   `dkim=pass header.i=@localpalette.ca`, `dmarc=pass`.
+2. Postmark → the server → **Activity** shows the message as
+   delivered.
+3. Reply to that email: the reply reaches the `hello@` inbox.
+4. If an email doesn't arrive: `fly logs --no-tail | grep Mailer`. A
+   Postmark refusal shows its error code, e.g. `(422, Postmark error
+   412)`: 412 means the account is still pending approval (only
+   addresses at our own domain get mail), 406 that the address
+   bounced before and Postmark blocks it, 10 a wrong token.
+5. After approval, the checks of #10 in `NOTES.md` with Gmail `+`
+   addresses: registration, log-in links, email change, review
+   requests (complete an order).
+
+### 3.6 Privacy note
+
+Postmark is a US company: the emails (addresses and text) pass
+through and are kept for a while in its systems (Activity keeps them
+45 days by default). For the privacy page.
 
 ## 4. Still to do in part 1
 
-- **`hello@localpalette.ca`** as a free alias (Admin console →
-  Directory → Users → the user → *Add alternate emails*), the
-  address testers write to; then in Gmail *Send mail as* so replies
-  can come from `hello@`.
+- **`hello@localpalette.ca`** (the site's sender, the address testers
+  write to) was made a separate paid user on 2026-12-18, not a free
+  alias. It works; replies land in hello@'s own inbox. To decide,
+  together with admin@ below: keep it (then turn on 2-Step
+  Verification, and forward to anna@ or check it regularly), or delete
+  the user and add `hello` as an alias of anna@ (Admin console →
+  Directory → Users → anna@ → *Alternate email addresses*). Deleting a
+  user deletes its mail, and the freed address may take a while
+  before Google accepts it as an alias: do it at a quiet time. With
+  an alias, Gmail's *Send mail as* lets anna@ reply from `hello@`.
 - **`admin@`: a second paid user or an alias of `anna@`?** To decide
   (a separate admin login is a safety choice some people make; an
   alias is free).

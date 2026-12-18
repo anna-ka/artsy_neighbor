@@ -146,6 +146,27 @@ if config_env() == :prod do
     public_base_url:
       System.get_env("PHOTOS_BASE_URL") || "https://#{public_bucket}.t3.tigrisfiles.io"
 
+  # The site's emails go out through Postmark (docs/mail.md, part 2).
+  # POSTMARK_API_KEY is the Server API token of our Postmark server
+  # (Postmark → the server → API Tokens), set with `fly secrets set`.
+  # Required on purpose: without it every log-in link and confirmation
+  # would fail, and nobody could sign up.
+  # Trimmed: a space or line break copied along with the token would
+  # make every send fail while the app starts normally.
+  postmark_api_key = String.trim(System.get_env("POSTMARK_API_KEY", ""))
+
+  if postmark_api_key == "" do
+    raise """
+    environment variable POSTMARK_API_KEY is missing or empty.
+    The site sends its emails through Postmark: see docs/mail.md,
+    part 2, for where the token is and how to set it.
+    """
+  end
+
+  config :artsy_neighbor, ArtsyNeighbor.Mailer,
+    adapter: Swoosh.Adapters.Postmark,
+    api_key: postmark_api_key
+
   # The home page's hero work (see config.exs): its id in this database.
   # Not set: the picture shows with no credit and no link.
   if hero_id = System.get_env("HOME_HERO_PRODUCT_ID") do
@@ -194,22 +215,4 @@ if config_env() == :prod do
   #       force_ssl: [hsts: true]
   #
   # Check `Plug.SSL` for all available options in `force_ssl`.
-
-  # ## Configuring the mailer
-  #
-  # In production you need to configure the mailer to use a different adapter.
-  # Here is an example configuration for Mailgun:
-  #
-  #     config :artsy_neighbor, ArtsyNeighbor.Mailer,
-  #       adapter: Swoosh.Adapters.Mailgun,
-  #       api_key: System.get_env("MAILGUN_API_KEY"),
-  #       domain: System.get_env("MAILGUN_DOMAIN")
-  #
-  # Most non-SMTP adapters require an API client. Swoosh supports Req, Hackney,
-  # and Finch out-of-the-box. This configuration is typically done at
-  # compile-time in your config/prod.exs:
-  #
-  #     config :swoosh, :api_client, Swoosh.ApiClient.Req
-  #
-  # See https://hexdocs.pm/swoosh/Swoosh.html#module-installation for details.
 end

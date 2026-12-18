@@ -481,13 +481,12 @@ goes straight into the order of work, in the round where it belongs.
 ### First round
 
 **1. Mail and the domain**
-- **Why nobody can sign up on the preview.** Prod still uses
-  `Swoosh.Adapters.Local`, whose storage process doesn't run in a
-  release, so every send fails. The pages say so instead of crashing
-  (audit C-3), but a new account can't be confirmed (registration asks
-  for no password, so it can't be used at all), and "Log in with
-  email" does nothing. Workaround until real mail: confirm the user
-  and set a password from the remote console (`docs/deploy.md` §5).
+- **Signing up on the preview** needed real mail: before Postmark,
+  prod used `Swoosh.Adapters.Local`, so every send failed and a new
+  account couldn't be confirmed. Postmark set up 2026-12-18
+  (`docs/mail.md` §3); delete this bullet once a real sign-up worked on
+  the site. Until then the workaround stands: confirm the user and set
+  a password from the remote console (`docs/deploy.md` §5).
 - **Testing real mail (#10):** check that registration, log-in links,
   email change and the review requests really arrive. Gmail `+`
   aliases (`name+buyer1@gmail.com`) give unlimited test addresses.

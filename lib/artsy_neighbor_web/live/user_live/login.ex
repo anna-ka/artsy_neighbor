@@ -144,6 +144,13 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
   # (RateLimit, :login_link), so a refusal says nothing about whether
   # the account exists. Without the visitor's IP (see
   # ClientIp.from_session/1) nothing is sent: the page asks for a reload.
+  #
+  # Known and accepted (2026-12-18): the answer comes a little later for
+  # an address with an account, because only then is an email handed to
+  # Postmark (a fraction of a second). The message is the same, but
+  # timing could tell who is registered. Registration already tells
+  # that ("has already been taken"), so sending in the background here
+  # would hide nothing.
   defp send_login_link(%{assigns: %{client_ip: nil}} = socket, _email) do
     {:noreply, put_flash(socket, :error, ClientIp.reload_message())}
   end
@@ -169,9 +176,9 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
     end
   end
 
-  # The notice about the dev mailbox, only where that page exists: the
-  # deployed site still uses the local adapter too (no real mail yet),
-  # but has no /dev/mailbox (the router only adds it with :dev_routes).
+  # The notice about the dev mailbox, only where that page exists: on
+  # the laptop, with the local adapter and /dev/mailbox (the router only
+  # adds it with :dev_routes). The deployed site sends through Postmark.
   defp local_mail_adapter? do
     local_adapter? =
       Application.get_env(:artsy_neighbor, ArtsyNeighbor.Mailer)[:adapter] ==

@@ -4,6 +4,16 @@ defmodule ArtsyNeighbor.Mailer do
   require Logger
 
   @doc """
+  The name and address every email from the site comes from.
+
+  Replies go to this address too, so it must be a real mailbox people's
+  answers reach: `hello@localpalette.ca` is a Google Workspace address
+  (`docs/mail.md` §4). Postmark accepts it because the
+  whole domain is verified there.
+  """
+  def sender, do: {"LocalPalette", "hello@localpalette.ca"}
+
+  @doc """
   Sends `email` and never crashes the caller.
 
   `kind` is a fixed name for this sort of email (e.g. `:login_link`)
@@ -12,9 +22,9 @@ defmodule ArtsyNeighbor.Mailer do
   can be traced to the account or order it belonged to.
 
   Returns `{:ok, email}` when the mailer took it, or `{:error, reason}`
-  when it didn't: the mailer returned an error, raised, threw or exited
-  (on the deployed site, until real mail is set up, the dev "local
-  mailbox" isn't running, so every send exits). A failure is logged as
+  when it didn't: the mailer returned an error (on the deployed site,
+  e.g. Postmark refused it or couldn't be reached), raised, threw or
+  exited. A failure is logged as
   an error: someone didn't get their link. Callers decide what to tell
   the person; none of them should assume the mail went out.
 
@@ -74,8 +84,40 @@ defmodule ArtsyNeighbor.Mailer do
 
   defp describe_failure(reason), do: "the mailer returned an error (#{failure_kind(reason)})"
 
+  @doc """
+  Whether an email that failed with `reason` may still have reached the
+  person.
+
+  A network error (`Req.TransportError`: a timeout, a dropped
+  connection) can come after Postmark already took the email: the
+  answer was lost, not the email. A timeout while connecting looks the
+  same, so every network error counts as "maybe". Anything else
+  (Postmark refused it, the mailer crashed) means it wasn't sent.
+  """
+  def may_have_been_sent?(%Req.TransportError{}), do: true
+  def may_have_been_sent?(_reason), do: false
+
   # The outer shape of a failure reason, with no strings from inside it:
   # `:noproc` from `{:noproc, details}`, `550` from `{550, "<a@b.c> ..."}`.
+  #
+  # Postmark refuses with an HTTP status (mostly 422) and its own error
+  # code, which says why (412: the account is still pending approval,
+  # 406: the address bounced before and is blocked, 400: a sender not
+  # verified, 10: a wrong token). Its "Message" is left out: it may
+  # contain the address.
+  defp failure_kind({status, %{"ErrorCode" => error_code}})
+       when is_integer(status) and is_integer(error_code) do
+    "#{status}, Postmark error #{error_code}"
+  end
+
+  # A network error: its reason is an atom such as `:timeout`.
+  defp failure_kind(%Req.TransportError{reason: reason}) when is_atom(reason) do
+    "Req.TransportError #{inspect(reason)}"
+  end
+
+  # Any other exception returned (not raised): only its module's name.
+  defp failure_kind(%{__exception__: true, __struct__: module}), do: inspect(module)
+
   defp failure_kind(reason) when is_atom(reason) or is_integer(reason), do: inspect(reason)
 
   defp failure_kind(reason) when is_tuple(reason) and tuple_size(reason) > 0 do

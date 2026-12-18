@@ -77,7 +77,8 @@ Router: `lib/artsy_neighbor_web/router.ex`
 ## Stack
 
 Elixir 1.20 / Erlang 29, Phoenix 1.8 + LiveView 1.2, Postgres (`ecto_sql`), Tailwind + esbuild for assets,
-Swoosh for mail (not yet sending anything real), Argon2 for password hashing,
+Swoosh for mail (Postmark on the deployed site, `docs/mail.md`; the dev
+mailbox at `/dev/mailbox` on the laptop), Argon2 for password hashing,
 Bandit as the web server. No JS framework — LiveView + a little JS hooks where
 needed.
 

@@ -9,6 +9,7 @@ defmodule ArtsyNeighbor.Accounts do
   alias ArtsyNeighbor.Accounts.{User, UserToken, UserNotifier, Admin}
   alias ArtsyNeighbor.Artists
   alias ArtsyNeighbor.Conversations
+  alias ArtsyNeighbor.Mailer
   alias ArtsyNeighbor.Orders
 
   ## Database getters
@@ -329,7 +330,8 @@ defmodule ArtsyNeighbor.Accounts do
       {:ok, %{to: ..., body: ...}}
 
   Returns `{:error, reason}` when the email couldn't be sent (see
-  `ArtsyNeighbor.Mailer.send_email/3`); its token is then deleted again.
+  `ArtsyNeighbor.Mailer.send_email/3`); its token is then deleted again,
+  unless a network error left it unclear whether the email went out.
 
   """
   def deliver_user_update_email_instructions(%User{} = user, current_email, update_email_url_fun)
@@ -349,7 +351,8 @@ defmodule ArtsyNeighbor.Accounts do
 
   Returns `{:ok, email}`, or `{:error, reason}` when the email couldn't
   be sent (see `ArtsyNeighbor.Mailer.send_email/3`); its token is then
-  deleted again. Sends nothing to a suspended or removed user
+  deleted again, unless a network error left it unclear whether the
+  email went out. Sends nothing to a suspended or removed user
   (`{:error, :not_active}`): they can't log in.
   """
   def deliver_login_instructions(%User{status: status}, _magic_link_url_fun)
@@ -367,12 +370,19 @@ defmodule ArtsyNeighbor.Accounts do
 
   # A link that was never sent can't be used by anyone, so the token
   # stored for it is deleted rather than left behind until it expires.
+  # After a network error the email may still have arrived
+  # (`Mailer.may_have_been_sent?/1`): then the token stays, so the link
+  # works if it does; otherwise it simply expires.
   # Returns the send result unchanged.
   defp delete_token_if_not_sent({:ok, _email} = sent, _stored_token), do: sent
 
-  defp delete_token_if_not_sent({:error, _reason} = sent, stored_token) do
-    Repo.delete(stored_token)
-    sent
+  defp delete_token_if_not_sent({:error, reason} = sent, stored_token) do
+    if Mailer.may_have_been_sent?(reason) do
+      sent
+    else
+      Repo.delete(stored_token)
+      sent
+    end
   end
 
   @doc """

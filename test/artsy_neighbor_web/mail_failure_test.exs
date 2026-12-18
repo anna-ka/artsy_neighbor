@@ -2,9 +2,9 @@ defmodule ArtsyNeighborWeb.MailFailureTest do
   @moduledoc """
   When an email can't be sent, nothing crashes (audit C-3, 2026-11-27).
 
-  On the deployed site every send failed: the mailer is still the dev
-  "local mailbox", which doesn't run in a release, so each send exits.
-  That crashed registration, "Log in with email" (only for addresses
+  Before Postmark (2026-12-18) every send on the deployed site failed:
+  the mailer was the dev "local mailbox", which doesn't run in a
+  release, so each send exited. That crashed registration, "Log in with email" (only for addresses
   with an account, which also gave away who is registered), changing
   the email in settings, and the buyer's page on completing a pickup.
   Now every email goes through `Mailer.send_email/3`, which logs the
@@ -26,11 +26,14 @@ defmodule ArtsyNeighborWeb.MailFailureTest do
   alias ArtsyNeighbor.Accounts.{Scope, User, UserToken}
 
   # Stands in for the real mailer and fails the way the test asks for:
-  # returns an error, raises, throws, or exits. `:exit` is what happens
-  # on the deployed site (a call to a process that isn't running); its
-  # exit reason carries the whole email, log-in link included. Each
-  # failure carries the recipient's address, as a mail service's reply
-  # or an exception's message might, to check it stays out of the log.
+  # returns an error, raises, throws, or exits. `:exit` is what happened
+  # on the deployed site before Postmark (a call to a process that isn't
+  # running); its exit reason carries the whole email, log-in link
+  # included. `:postmark` is Postmark refusing the email (here: the
+  # account still pending approval), `:timeout` a network error, after
+  # which the email may still have gone out. Each failure that can
+  # carries the recipient's address, as a mail service's reply or an
+  # exception's message might, to check it stays out of the log.
   defmodule FailingMailAdapter do
     use Swoosh.Adapter
 
@@ -43,8 +46,30 @@ defmodule ArtsyNeighborWeb.MailFailureTest do
         :raise -> raise "mail service exploded on #{address}"
         :throw -> throw({:bounced, address})
         :exit -> GenServer.call(:mailbox_that_is_not_running, {:push, email})
+        :postmark -> {:error, {422, postmark_refusal(address)}}
+        :timeout -> {:error, %Req.TransportError{reason: :timeout}}
       end
     end
+
+    # What Postmark answers while the account awaits approval (its
+    # message names the recipient).
+    defp postmark_refusal(address) do
+      %{
+        "ErrorCode" => 412,
+        "Message" =>
+          "While your account is pending approval, all recipients must " <>
+            "share the same domain as the 'From' address. Not allowed: #{address}"
+      }
+    end
+  end
+
+  defp test_email do
+    Swoosh.Email.new(
+      to: "someone@example.com",
+      from: {"Test", "contact@example.com"},
+      subject: "Log in instructions",
+      text_body: "Your secret link: http://localhost/users/log-in/SECRET-TOKEN"
+    )
   end
 
   # True when the user has a stored token of the given context
@@ -64,8 +89,8 @@ defmodule ArtsyNeighborWeb.MailFailureTest do
     :ok
   end
 
-  # From here on, every email fails in the given way (by default the
-  # deployed site's). Called after the test's users exist: making a
+  # From here on, every email fails in the given way (by default an
+  # exit, as on the deployed site before Postmark). Called after the test's users exist: making a
   # user sends an email too (`user_fixture/1` confirms the account
   # through it).
   defp make_mail_fail(mode \\ :exit) do
@@ -74,7 +99,7 @@ defmodule ArtsyNeighborWeb.MailFailureTest do
   end
 
   describe "Mailer.send_email/3" do
-    for mode <- [:error, :raise, :throw, :exit] do
+    for mode <- [:error, :raise, :throw, :exit, :postmark, :timeout] do
       test "a mailer that #{mode}s: {:error, _} and an error line with ids, nothing personal" do
         make_mail_fail(unquote(mode))
 
@@ -98,6 +123,37 @@ defmodule ArtsyNeighborWeb.MailFailureTest do
         # Not the subject either: some subjects hold an artist's name.
         refute log =~ "Log in instructions"
       end
+    end
+
+    test "a Postmark refusal is logged with Postmark's error code" do
+      make_mail_fail(:postmark)
+
+      log =
+        capture_log(fn ->
+          Mailer.send_email(test_email(), :login_link, user_id: 7)
+        end)
+
+      assert log =~ "the mailer returned an error (422, Postmark error 412)"
+    end
+
+    test "a network error is logged with its reason" do
+      make_mail_fail(:timeout)
+
+      log =
+        capture_log(fn ->
+          Mailer.send_email(test_email(), :login_link, user_id: 7)
+        end)
+
+      assert log =~ "the mailer returned an error (Req.TransportError :timeout)"
+    end
+  end
+
+  describe "Mailer.may_have_been_sent?/1" do
+    test "only after a network error" do
+      assert Mailer.may_have_been_sent?(%Req.TransportError{reason: :timeout})
+      assert Mailer.may_have_been_sent?(%Req.TransportError{reason: :econnrefused})
+      refute Mailer.may_have_been_sent?({422, %{"ErrorCode" => 412}})
+      refute Mailer.may_have_been_sent?({:exited, :noproc})
     end
   end
 
@@ -147,6 +203,34 @@ defmodule ArtsyNeighborWeb.MailFailureTest do
       refute has_token?(user, "login")
       assert log =~ "Email login_link (user_id=#{user.id}) was not sent"
       refute log =~ "/users/log-in/"
+    end
+
+    test "after a network error the link's token stays: the email may have arrived" do
+      user = user_fixture()
+      make_mail_fail(:timeout)
+
+      capture_log(fn ->
+        assert {:error, %Req.TransportError{}} =
+                 Accounts.deliver_login_instructions(user, fn token ->
+                   "/users/log-in/#{token}"
+                 end)
+      end)
+
+      assert has_token?(user, "login")
+    end
+
+    test "after Postmark refused the email the link's token is deleted" do
+      user = user_fixture()
+      make_mail_fail(:postmark)
+
+      capture_log(fn ->
+        assert {:error, {422, _refusal}} =
+                 Accounts.deliver_login_instructions(user, fn token ->
+                   "/users/log-in/#{token}"
+                 end)
+      end)
+
+      refute has_token?(user, "login")
     end
   end
 

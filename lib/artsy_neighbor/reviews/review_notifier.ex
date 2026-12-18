@@ -8,7 +8,7 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
     email =
       new()
       |> to(recipient)
-      |> from({"Artsy Neighbour", "contact@example.com"})
+      |> from(Mailer.sender())
       |> subject(subject)
       |> text_body(body)
 

@@ -10,7 +10,7 @@ defmodule ArtsyNeighbor.Accounts.UserNotifier do
     email =
       new()
       |> to(user.email)
-      |> from({"ArtsyNeighbor", "contact@example.com"})
+      |> from(Mailer.sender())
       |> subject(subject)
       |> text_body(body)
 
