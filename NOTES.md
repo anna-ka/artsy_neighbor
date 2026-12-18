@@ -55,8 +55,15 @@ audit (#19) runs alongside: in each pass, look at that area's tests.
 **1. Mail and the domain** (they unblock registration and onboarding,
 which she wants to try as soon as possible)
 - **Real mail from `localpalette.ca`** (#2, #10: today nobody
-  can sign up on the preview). Pick a mail-sending service
-  together (price, where it keeps data, how easy the setup is); its DNS
+  can sign up on the preview). Decided 2026-12-17, two parts:
+  **Google Workspace** (new account, one paid user, free aliases) for
+  the mailbox people read and answer; **Postmark** (or a similar
+  transactional service) for the mail the site sends, through its web
+  API (`config/prod.exs` already uses `Swoosh.ApiClient.Req`), not
+  through Google's SMTP. The domain is registered at **GoDaddy**; DNS
+  records go there. Google Workspace set up and checked 2026-12-17
+  (SPF, DKIM, DMARC pass); runbook and what's left in `docs/mail.md`.
+  Both services need DNS
   records (SPF, DKIM, DMARC, so mail doesn't land in spam); the sender
   address (e.g. `hello@localpalette.ca`) and a real mailbox for it so
   testers can write back. Test registration, log-in links, email

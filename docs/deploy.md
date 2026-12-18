@@ -56,6 +56,9 @@ the app Machine sleeps. The database Machine runs all the time.
 `$APP-originals`): set up, checked and undone as described in the
 separate runbook **`docs/tigris.md`**.
 
+**Mail** (Google Workspace for the mailbox, Postmark for the site's
+own mail) has its own runbook too: **`docs/mail.md`**.
+
 ## 2. Known limitations of the preview
 
 - **No email.** The mailer is still the dev "Local" adapter, which is
@@ -840,7 +843,7 @@ when it's done.
 
 ## 10. Before inviting testers (pointers to NOTES.md)
 
-- Real email (first round, item 1), backups of the photo buckets (`docs/tigris.md`), backups
+- Real email (first round, item 1; `docs/mail.md`), backups of the photo buckets (`docs/tigris.md`), backups
   repeated with real data and a schedule decided (section 7 above).
 - Decide on one or two Machines (two needs clustering).
 - Managed Postgres or Neon instead of unmanaged, if worth the cost.
