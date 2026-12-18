@@ -69,14 +69,15 @@ where mail is stored, so it may be kept in the US.
 6. 2-Step Verification turned on for each user (Google Account →
    Security).
 
-### 2.2 The DNS records (GoDaddy, as of 2026-12-17)
+### 2.2 The DNS records (GoDaddy, as of 2026-12-18)
 
 GoDaddy → My Products → `localpalette.ca` → **DNS** → DNS Records.
 DNS records are public, so sharing a screenshot of this table is safe.
 
 | Type | Name | Value | What it is | Added by |
 |---|---|---|---|---|
-| A | `@` | WebsiteBuilder Site | where the bare domain points (GoDaddy's default page) | GoDaddy; changes when the site moves to the domain |
+| A | `@` | `66.241.125.21` | where the bare domain points: our Fly app (IPv4, shared with other Fly apps) | us, 2026-12-18 (was GoDaddy's "WebsiteBuilder Site" page); `docs/deploy.md` §4.7 |
+| AAAA | `@` | `2a09:8280:1::1e7:cf68:0` | the same, IPv6 (our app's own address) | us, 2026-12-18; `docs/deploy.md` §4.7 |
 | NS (×2) | `@` | `ns43`/`ns44.domaincontrol.com` | GoDaddy runs the DNS | GoDaddy; never touch |
 | SOA | `@` | primary nameserver | DNS housekeeping | GoDaddy; never touch |
 | CNAME | `www` | `localpalette.ca` | `www.` goes where the bare domain goes | GoDaddy |
@@ -129,5 +130,5 @@ review requests, with real inboxes).
   one of ours (or Postmark's free weekly DMARC digest) once Postmark
   is set up.
 - The Gmail signature still has the template's "Mission Statement"
-  line, and links to `https://localpalette.ca`, which shows GoDaddy's
-  default page until the site moves to the domain.
+  line. Its link to `https://localpalette.ca` leads to the site
+  (since 2026-12-18), which asks for the site password until launch.

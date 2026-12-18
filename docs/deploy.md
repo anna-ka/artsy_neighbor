@@ -29,17 +29,18 @@ Browser ──HTTPS──▶ Fly proxy ──▶ app Machine (an-preview-g3ukxp,
 | Piece | Name | Notes |
 |---|---|---|
 | Fly organization | `personal` | account anna@anna-kazantseva.com (signs in via GitHub) |
-| Web app | `an-preview-g3ukxp` | address https://an-preview-g3ukxp.fly.dev |
+| Web app | `an-preview-g3ukxp` | address https://localpalette.ca since 2026-12-18 (§4.7); Fly's own https://an-preview-g3ukxp.fly.dev and `www.` send visitors there |
 | Database app | `an-preview-g3ukxp-db` | unmanaged Fly Postgres, image `flyio/postgres-flex:17` |
 | Region | `sjc` (San Jose) | Fly no longer offers Seattle; the database must be in the same region as the app |
 
 **Why these choices** (details in step 2 of the old order of work,
 `docs/plans/2026-09-25-old-order-of-work.md`):
 
-- **Hard-to-guess name + site-wide password.** The developer's own
-  domain is deliberately not used yet. Every request, including
-  images, needs the site password first
-  (`ArtsyNeighborWeb.Plugs.SitePassword`).
+- **Site-wide password.** Every request, including images, needs the
+  site password first (`ArtsyNeighborWeb.Plugs.SitePassword`). Until
+  2026-12-18 the hard-to-guess app name was the only address; since
+  then the site is on `localpalette.ca` (§4.7), still behind the
+  password.
 - **One app Machine** (`--ha=false`). Fly's default is two. With two,
   live updates (PubSub) need clustering first (see `NOTES.md`).
 - **Unmanaged Postgres** (~$2–4/month) instead of Managed Postgres
@@ -219,7 +220,11 @@ any config.
 is lost. Run `fly launch` exactly as above, and it writes a fresh
 `fly.toml` with the new name. Then run `git diff fly.toml`: the only
 differences should be the app name, `PHX_HOST` and the date on the
-first line. Look at anything else before deploying. `rel/env.sh.eex`
+first line. Look at anything else before deploying. **Leave
+`PHX_HOST` on the new fly.dev address for now**: the domain still
+points at the old app, and with `localpalette.ca` there the new app
+would send every visitor to it. §4.7 moves the domain to the new app
+and then puts `PHX_HOST` back to `'localpalette.ca'`. `rel/env.sh.eex`
 may be rewritten the same way; `git diff` shows that too.
 
 ### 4.3 Site password (the developer types this, never in chat)
@@ -328,6 +333,125 @@ curl -s -o /dev/null -w "%{http_code}\n" https://$APP.fly.dev/
 Open the address (`echo https://$APP.fly.dev` prints it) in a
 browser: the login box appears,
 then the (empty) home page.
+
+Once the site is on its domain (§4.7), the fly.dev address answers
+301 (sent on to the domain), not 401. The same check then goes to
+the domain:
+
+```
+curl -s -o /dev/null -w "%{http_code}\n" https://localpalette.ca/
+# 401 = the site password is working
+curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" https://$APP.fly.dev/
+# 301 https://localpalette.ca/ = the old address sends visitors on
+```
+
+### 4.7 The site on localpalette.ca (done 2026-12-18)
+
+The domain is registered at GoDaddy, which also runs its DNS (the
+whole table: `docs/mail.md` §2.2). Do it in this order: the site
+keeps working on the fly.dev address until the last step.
+
+**1. The app's addresses.** Read-only:
+
+```
+fly ips list
+```
+
+On 2026-12-18:
+
+```
+VERSION │ IP                      │ TYPE
+v6      │ 2a09:8280:1::1e7:cf68:0 │ public ingress (dedicated)
+v4      │ 66.241.125.21           │ public ingress (shared)
+```
+
+The IPv4 address is shared with other Fly apps (free; Fly tells the
+apps apart by the domain the browser asks for). The IPv6 one is the
+app's own. Both are needed: some visitors' connections have only one
+kind, and Fly also uses the IPv6 record to confirm the domain is ours.
+
+**2. Point the domain at Fly** (GoDaddy → My Products →
+`localpalette.ca` → DNS → DNS Records):
+- the **A** record, name `@`: edit its value to the IPv4 address
+  (it was GoDaddy's "WebsiteBuilder Site" page);
+- **Add** an **AAAA** record, name `@`, value the IPv6 address.
+- TTL (how long other computers may remember a record before asking
+  again): GoDaddy's default, half an hour, is fine.
+- Touch nothing else: the mail records (MX, TXT, `_dmarc`,
+  `_domainconnect`), NS, SOA. The `www` CNAME already says
+  "`www.` goes where `localpalette.ca` goes", so it needs no change.
+
+Check that the change has arrived (Google's public DNS, read-only; a
+plain `dig` from a sandboxed tool may see nothing at all):
+
+```
+curl -s "https://dns.google/resolve?name=localpalette.ca&type=A"
+curl -s "https://dns.google/resolve?name=localpalette.ca&type=AAAA"
+```
+
+On 2026-12-18 both showed the new addresses within minutes.
+Also check that no **CAA** record exists, or that it allows
+`letsencrypt.org`
+(`curl -s "https://dns.google/resolve?name=localpalette.ca&type=CAA"`):
+otherwise the certificate is refused.
+
+**3. The certificates** (HTTPS, the padlock), after the DNS points at
+Fly, so that Let's Encrypt's check succeeds the first time (it allows
+only 5 failed tries per hour):
+
+```
+fly certs add localpalette.ca
+fly certs add www.localpalette.ca
+```
+
+Each printed "✓ Certificate created" and Fly's recommended records,
+the same two addresses as above. Then, until both say "Issued" (about
+a minute on 2026-12-18):
+
+```
+fly certs check localpalette.ca
+fly certs check www.localpalette.ca
+```
+
+```
+  Status                  = Issued
+  Certificate Authority   = Let's Encrypt
+  Expires                 = 2 months from now
+✓ Certificate is verified and active
+```
+
+Fly renews them by itself. `fly certs list` shows both.
+
+**4. The app's address.** In `fly.toml`, under `[env]`:
+
+```
+PHX_HOST = 'localpalette.ca'
+```
+
+Then deploy (§6). The app builds full links from `PHX_HOST` (the
+links in emails), accepts live pages only from it, and sends every
+request to any other address (`www.`, the fly.dev one) on to it with
+a permanent 301 (`ArtsyNeighborWeb.Plugs.CanonicalHost`, before the
+site password asks). The app refuses to start if `PHX_HOST` is
+missing or empty.
+
+**5. Check** with §4.6's two `curl` lines, then in a browser, on the
+laptop and the phone: the padlock, the site password, logging in, a
+page with photos, a form that saves; and `www.localpalette.ca` and
+the fly.dev address end up on `localpalette.ca`.
+
+On 2026-12-18 (version 24): the `curl` lines gave 401 on the domain
+and 301 to the same page on `localpalette.ca` from `www.`, the fly.dev
+address and `http://`. On the laptop: the site, logging in, and
+uploading and deleting a work's photo worked; on the iPhone too.
+
+**Undoing it:** put the fly.dev address back in `PHX_HOST` and
+deploy. Fly's address works the whole time. Browsers that already got
+the 301 keep going from fly.dev to `localpalette.ca` by themselves
+(a 301 is remembered), so the domain should keep pointing at the app.
+
+**Still to do:** photos from `photos.localpalette.ca` (#41 in
+`NOTES.md`; `docs/tigris.md`).
 
 ---
 

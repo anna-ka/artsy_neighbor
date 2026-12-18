@@ -56,7 +56,24 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  # The site's address, without https:// (`fly.toml`, [env]). Phoenix
+  # builds full links from it (the links in emails) and accepts live
+  # pages only from it. Required on purpose, like the site password: an
+  # empty or missing value must stop the app from starting, not send
+  # every visitor to a wrong address.
+  host = System.get_env("PHX_HOST")
+
+  if host in [nil, ""] do
+    raise """
+    environment variable PHX_HOST is missing or empty.
+    It is the site's address, e.g. localpalette.ca: set it in fly.toml
+    under [env] (see docs/deploy.md, section 4.7).
+    """
+  end
+
+  # Requests to any other address (www., the fly.dev one) are sent on
+  # to this one (ArtsyNeighborWeb.Plugs.CanonicalHost).
+  config :artsy_neighbor, :canonical_host, host
 
   config :artsy_neighbor, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 

@@ -69,9 +69,13 @@ which she wants to try as soon as possible)
   testers can write back. Test registration, log-in links, email
   change and the review emails with real inboxes. Step by step, written
   into `docs/deploy.md`.
-- **The site on `localpalette.ca`** (a test address on it, or the bare
-  domain: to decide), and photos from `photos.localpalette.ca` (#41;
-  a friend with Malwarebytes or similar sees no photos today).
+- **The site on `localpalette.ca`:** decided 2026-12-18, the bare
+  domain (the same app goes public in June). DNS at GoDaddy, Fly's
+  certificates for it and `www.`, and the redirect of `www.` and the
+  fly.dev address (`Plugs.CanonicalHost`, a permanent 301, her choice)
+  done 2026-12-18; `docs/deploy.md` §4.7. **Still to do:** photos
+  from `photos.localpalette.ca` (#41; a friend with Malwarebytes or
+  similar sees no photos today).
 - **The name LocalPalette** in the header, page titles (still "Artsy
   Neighbor") and the mail's sender (#14, audit C-13).
 - **A way to send feedback:** `/contactus` shows a form that sends

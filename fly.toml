@@ -12,7 +12,7 @@ kill_signal = 'SIGTERM'
   release_command = '/app/bin/migrate'
 
 [env]
-  PHX_HOST = 'an-preview-g3ukxp.fly.dev'
+  PHX_HOST = 'localpalette.ca'
   PORT = '8080'
 
 [http_service]

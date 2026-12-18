@@ -15,6 +15,10 @@ defmodule ArtsyNeighborWeb.Endpoint do
     websocket: [connect_info: [session: @session_options]],
     longpoll: [connect_info: [session: @session_options]]
 
+  # Sends www. and the fly.dev address on to the site's own address,
+  # before the site password asks; off unless configured.
+  plug ArtsyNeighborWeb.Plugs.CanonicalHost
+
   # Site-wide password for the private deployment; off unless configured.
   # Comes before Plug.Static so images and stylesheets are covered too.
   plug ArtsyNeighborWeb.Plugs.SitePassword
