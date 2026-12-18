@@ -495,7 +495,11 @@ goes straight into the order of work, in the round where it belongs.
 - **Which mails the site sends (#2):** today log-in and email-change
   mails (`UserNotifier`) and review requests (`ReviewNotifier`). An
   older idea: mail the buyer when the vendor schedules the pick-up.
-  Decide with real mail whether it's wanted.
+  Decide with real mail whether it's wanted. The texts are still
+  Phoenix's templates (seen on the first real email, 2026-12-18):
+  `=====` lines, "Hi <email address>", stiff subjects like
+  "Confirmation instructions", no word of LocalPalette. Rewrite them
+  plainly, with the name (#14).
 
 **2. The bugs**
 - **Username typed instead of email at log-in** (found 2026-11-04 on

@@ -6,8 +6,9 @@ companion to `docs/deploy.md` (the app and database) and
 `docs/tigris.md` (photos).
 
 **Status:** part 1 (Google Workspace, the mailbox people read) set up
-and checked 2026-12-17. Part 2 (Postmark, the mail the site sends) in
-progress (§3).
+and checked 2026-12-17. Part 2 (Postmark, the mail the site sends) set up
+and deployed 2026-12-18 (v27), first email checked; waiting for
+Postmark's approval to send to other domains (§3).
 
 Never put a password, API token or secret in this file. They live in
 the services themselves, in Fly's secrets, and in the developer's
@@ -110,7 +111,7 @@ authentication**; it can take up to a day.
    `spf=pass`, `dkim=pass header.i=@localpalette.ca` and
    `dmarc=pass`. All three passed.
 
-## 3. Part 2: Postmark (in progress, started 2026-12-18)
+## 3. Part 2: Postmark (set up 2026-12-18; approval pending)
 
 The site's own emails (log-in links, confirmations, email change,
 review requests) go out through Postmark. The sender is
@@ -185,6 +186,11 @@ code**, or the new release won't start. Check it's there (names only,
 never the values): `fly secrets list`.
 
 ### 3.5 Checks
+
+Checks 1–2 passed 2026-12-18 (registration of `anna@localpalette.ca`
+on v27: `spf=pass` via `pm-bounces.localpalette.ca`, `dkim=pass` with
+`s=20261218213250pm`, `dmarc=pass`). Never paste such an email with
+its link into a chat or ticket: the link logs in.
 
 1. Before approval: register on the site with `anna@localpalette.ca`
    (or log in with email); the email arrives, from LocalPalette
