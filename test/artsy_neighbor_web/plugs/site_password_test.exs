@@ -28,7 +28,7 @@ defmodule ArtsyNeighborWeb.Plugs.SitePasswordTest do
       assert conn.status == 401
 
       assert get_resp_header(conn, "www-authenticate") ==
-               ["Basic realm=\"Artsy Neighbor (private)\""]
+               ["Basic realm=\"LocalPalette (private)\""]
     end
 
     test "an image asks for the password too", %{conn: conn} do

@@ -19,7 +19,7 @@ defmodule ArtsyNeighborWeb.OfferArtLive do
       <div class="text-center py-16 border-b border-base-300">
         <h1 class="text-5xl font-bold mb-4">Share your art with your community</h1>
         <p class="text-xl text-base-content/70 max-w-2xl mx-auto mb-8">
-          Artsy Neighbor connects local artists with art lovers nearby.
+          {ArtsyNeighbor.platform_name()} connects local artists with art lovers nearby.
           Create your artist profile and start selling today — no fees to get started.
         </p>
         <.link navigate={~p"/users/register"} class="btn btn-primary btn-lg">

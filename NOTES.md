@@ -77,11 +77,6 @@ which she wants to try as soon as possible)
   `photos.localpalette.ca` (#41) done the same day
   (`docs/tigris.md` §3.6). To do: ask the friend with Malwarebytes
   whether photos show now.
-- **The name LocalPalette** in the header, page titles (still "Artsy
-  Neighbor") and the mail's sender (#14, audit C-13).
-- **A way to send feedback:** `/contactus` shows a form that sends
-  nothing (audit C-13). Replace it with the new mailbox's address, or
-  make the form send to it.
 
 **2. The bugs**
 - **The menu's category links lead to an unfinished page** (W2):
@@ -481,12 +476,6 @@ goes straight into the order of work, in the round where it belongs.
 ### First round
 
 **1. Mail and the domain**
-- **Signing up on the preview** needed real mail: before Postmark,
-  prod used `Swoosh.Adapters.Local`, so every send failed and a new
-  account couldn't be confirmed. Postmark set up 2026-12-18
-  (`docs/mail.md` §3); delete this bullet once a real sign-up worked on
-  the site. Until then the workaround stands: confirm the user and set
-  a password from the remote console (`docs/deploy.md` §5).
 - **Testing real mail (#10):** check that registration, log-in links,
   email change and the review requests really arrive. Gmail `+`
   aliases (`name+buyer1@gmail.com`) give unlimited test addresses.
@@ -495,11 +484,9 @@ goes straight into the order of work, in the round where it belongs.
 - **Which mails the site sends (#2):** today log-in and email-change
   mails (`UserNotifier`) and review requests (`ReviewNotifier`). An
   older idea: mail the buyer when the vendor schedules the pick-up.
-  Decide with real mail whether it's wanted. The texts are still
-  Phoenix's templates (seen on the first real email, 2026-12-18):
-  `=====` lines, "Hi <email address>", stiff subjects like
-  "Confirmation instructions", no word of LocalPalette. Rewrite them
-  plainly, with the name (#14).
+  Decide with real mail whether it's wanted. The texts were rewritten
+  2026-12-18 (greeting by username, how long the link works, the
+  signature `Mailer.signature/0` that invites replies).
 
 **2. The bugs**
 - **Username typed instead of email at log-in** (found 2026-11-04 on

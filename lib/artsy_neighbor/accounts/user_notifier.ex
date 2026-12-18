@@ -3,6 +3,7 @@ defmodule ArtsyNeighbor.Accounts.UserNotifier do
 
   alias ArtsyNeighbor.Mailer
   alias ArtsyNeighbor.Accounts.User
+  alias ArtsyNeighbor.Accounts.UserToken
 
   # Delivers the email to `user` using the application mailer. `kind`
   # and the user's id are only for the log if sending fails.
@@ -22,19 +23,23 @@ defmodule ArtsyNeighbor.Accounts.UserNotifier do
   Deliver instructions to update a user email.
   """
   def deliver_update_email_instructions(user, url) do
-    deliver(user, :change_email_link, "Update email instructions", """
+    days = UserToken.change_email_validity_in_days()
+    name = ArtsyNeighbor.platform_name()
 
-    ==============================
+    deliver(user, :change_email_link, "Confirm your new email address for #{name}", """
+    #{greeting(user)}
 
-    Hi #{user.email},
-
-    You can change your email by visiting the URL below:
+    You asked to change the email address of your #{name} account
+    to this one. To confirm, open this link:
 
     #{url}
 
-    If you didn't request this change, please ignore this.
+    The link works for #{days} days.
 
-    ==============================
+    If you didn't ask for this, you can ignore this email: your account
+    keeps its current address.
+
+    #{Mailer.signature()}
     """)
   end
 
@@ -49,36 +54,53 @@ defmodule ArtsyNeighbor.Accounts.UserNotifier do
   end
 
   defp deliver_magic_link_instructions(user, url) do
-    deliver(user, :login_link, "Log in instructions", """
+    minutes = UserToken.magic_link_validity_in_minutes()
+    name = ArtsyNeighbor.platform_name()
 
-    ==============================
+    deliver(user, :login_link, "Your link to log in to #{name}", """
+    #{greeting(user)}
 
-    Hi #{user.email},
-
-    You can log into your account by visiting the URL below:
+    To log in to #{name}, open this link:
 
     #{url}
 
-    If you didn't request this email, please ignore this.
+    The link works once, for #{minutes} minutes. If it has expired, you
+    can ask for a new one on the log-in page.
 
-    ==============================
+    If you didn't ask for this, you can ignore this email.
+
+    #{Mailer.signature()}
     """)
   end
 
+  # Sent when someone registers, and again if they ask for a log-in
+  # link before they have used the first one.
   defp deliver_confirmation_instructions(user, url) do
-    deliver(user, :confirmation_link, "Confirmation instructions", """
+    minutes = UserToken.magic_link_validity_in_minutes()
+    name = ArtsyNeighbor.platform_name()
 
-    ==============================
+    deliver(user, :confirmation_link, "Welcome to #{name}: please confirm your email", """
+    #{greeting(user)}
 
-    Hi #{user.email},
-
-    You can confirm your account by visiting the URL below:
+    Thank you for joining #{name}! To confirm your email address
+    and log in, open this link:
 
     #{url}
 
-    If you didn't create an account with us, please ignore this.
+    The link works once, for #{minutes} minutes. If it has expired, you
+    can ask for a new one on the log-in page.
 
-    ==============================
+    If you didn't sign up for #{name}, you can ignore this email.
+
+    #{Mailer.signature()}
     """)
   end
+
+  # "Hi anna_k," with the username people chose, never their email
+  # address. Older accounts may have no username.
+  defp greeting(%User{username: username}) when is_binary(username) and username != "" do
+    "Hi #{username},"
+  end
+
+  defp greeting(_user), do: "Hello,"
 end

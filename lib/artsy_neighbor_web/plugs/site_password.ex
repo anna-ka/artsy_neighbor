@@ -34,7 +34,7 @@ defmodule ArtsyNeighborWeb.Plugs.SitePassword do
         Plug.BasicAuth.basic_auth(conn,
           username: Keyword.fetch!(credentials, :username),
           password: Keyword.fetch!(credentials, :password),
-          realm: "Artsy Neighbor (private)"
+          realm: ArtsyNeighbor.platform_name() <> " (private)"
         )
     end
   end

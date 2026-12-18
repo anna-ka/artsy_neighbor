@@ -27,27 +27,22 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
       buyer_email,
       :review_request_buyer,
       order_id,
-      "Your order from #{artist_name} is complete — leave a review",
+      "Your order from #{artist_name} is complete: how did it go?",
       """
+      Hello,
 
-      ==============================
+      Your order from #{artist_name} is complete. We hope you enjoy your
+      new art!
 
-      Hi there,
+      Would you tell others how it went? Your review helps other buyers
+      know what to expect, and helps good artists get noticed. You can
+      write it in the next #{days} days, here:
 
-      Your order from #{artist_name} is now complete. We hope you love your new piece!
-
-      You have #{days} days to leave a review of your experience. Your review
-      helps other buyers know what to expect and helps great artists get
-      noticed.
-
-      Leave your review here:
       #{review_url}
 
-      Thank you for supporting local art!
+      Thank you for supporting local art.
 
-      — Artsy Neighbour
-
-      ==============================
+      #{Mailer.signature()}
       """
     )
   end
@@ -58,31 +53,27 @@ defmodule ArtsyNeighbor.Reviews.ReviewNotifier do
   """
   def deliver_review_request_vendor(order_id, vendor_email, buyer_name, review_url) do
     days = ArtsyNeighbor.Reviews.review_window_days()
+    name = ArtsyNeighbor.platform_name()
 
     deliver(
       vendor_email,
       :review_request_vendor,
       order_id,
-      "Order complete — leave a review of your buyer",
+      "Your sale to #{buyer_name} is complete: how did it go?",
       """
+      Hello,
 
-      ==============================
+      Your sale to #{buyer_name} is complete. Congratulations!
 
-      Hi there,
+      Would you write a few words about the buyer? Reviews of buyers
+      help keep #{name} safe and welcoming for everyone. You can
+      write yours in the next #{days} days, here:
 
-      Your order with #{buyer_name} is now complete. Congratulations on the sale!
-
-      You have #{days} days to leave a review of your buyer. Buyer reviews
-      help the community stay safe and welcoming for everyone.
-
-      Leave your review here:
       #{review_url}
 
-      Thank you for being part of Artsy Neighbour!
+      Thank you for being part of #{name}.
 
-      — Artsy Neighbour
-
-      ==============================
+      #{Mailer.signature()}
       """
     )
   end

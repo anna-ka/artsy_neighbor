@@ -11,7 +11,20 @@ defmodule ArtsyNeighbor.Mailer do
   (`docs/mail.md` §4). Postmark accepts it because the
   whole domain is verified there.
   """
-  def sender, do: {"LocalPalette", "hello@localpalette.ca"}
+  def sender, do: {ArtsyNeighbor.platform_name(), "hello@localpalette.ca"}
+
+  @doc """
+  The lines every email from the site ends with. Replies reach
+  `sender/0`'s mailbox, so the signature invites them.
+  """
+  def signature do
+    """
+    Questions? Just reply to this email.
+
+    #{ArtsyNeighbor.platform_name()}
+    Life is beautiful
+    """
+  end
 
   @doc """
   Sends `email` and never crashes the caller.

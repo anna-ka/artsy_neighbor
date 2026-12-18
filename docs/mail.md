@@ -7,7 +7,7 @@ companion to `docs/deploy.md` (the app and database) and
 
 **Status:** part 1 (Google Workspace, the mailbox people read) set up
 and checked 2026-12-17. Part 2 (Postmark, the mail the site sends) set up
-and deployed 2026-12-18 (v27), first email checked; waiting for
+and deployed 2026-12-18 (v27), checks 1–3 of §3.5 passed; waiting for
 Postmark's approval to send to other domains (§3).
 
 Never put a password, API token or secret in this file. They live in
@@ -187,9 +187,10 @@ never the values): `fly secrets list`.
 
 ### 3.5 Checks
 
-Checks 1–2 passed 2026-12-18 (registration of `anna@localpalette.ca`
+Checks 1–3 passed 2026-12-18 (registration of `anna@localpalette.ca`
 on v27: `spf=pass` via `pm-bounces.localpalette.ca`, `dkim=pass` with
-`s=20261218213250pm`, `dmarc=pass`). Never paste such an email with
+`s=20261218213250pm`, `dmarc=pass`; the link in it logged in; Postmark
+showed it delivered; the reply reached the `hello@` inbox). Never paste such an email with
 its link into a chat or ticket: the link logs in.
 
 1. Before approval: register on the site with `anna@localpalette.ca`

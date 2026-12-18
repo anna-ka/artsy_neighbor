@@ -73,9 +73,9 @@ defmodule ArtsyNeighborWeb.BuyerPrivacyTest do
       {:ok, _completed} =
         Orders.complete_pickup(Scope.for_user(buyer), confirmed, confirmed.complete_token)
 
-      assert_received {:email, %Swoosh.Email{subject: "Order complete" <> _} = email}
+      assert_received {:email, %Swoosh.Email{subject: "Your sale to " <> _} = email}
       assert email.to == [{"", vendor_user.email}]
-      assert email.text_body =~ "Your order with #{buyer.username} is now complete"
+      assert email.text_body =~ "Your sale to #{buyer.username} is complete"
       refute email.text_body =~ buyer.email
     end
 

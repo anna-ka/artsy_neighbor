@@ -50,7 +50,11 @@ defmodule ArtsyNeighborWeb.Layouts do
 
       <header class="site-header">
         <div class="site-header-row">
-          <.link navigate={~p"/"} class="brand" aria-label="localpalette, home page">
+          <.link
+            navigate={~p"/"}
+            class="brand"
+            aria-label={ArtsyNeighbor.platform_name() <> ", home page"}
+          >
             <%!-- The logo is still a draft (the final one is being made). --%>
             <img src={~p"/images/site/logo-v2-pastely-trimmed.png"} alt="" class="brand-logo" />
             <%!-- <img src={~p"/images/site/logo-3-linear-trimmed.png"} alt="" class="brand-logo" /> --%>
@@ -169,7 +173,7 @@ defmodule ArtsyNeighborWeb.Layouts do
           </div>
         </nav>
         <p class="site-footer-copy">
-          © {Date.utc_today().year} localpalette — art from your neighbours in Victoria, BC
+          © {Date.utc_today().year} {ArtsyNeighbor.platform_name()} — art from your neighbours in Victoria, BC
         </p>
       </div>
     </footer>

@@ -12,6 +12,11 @@ defmodule ArtsyNeighbor.Accounts.UserToken do
   @change_email_validity_in_days 7
   @session_validity_in_days 14
 
+  # The emails with these links tell people how long a link works
+  # (`UserNotifier`), so they read the numbers from here.
+  def magic_link_validity_in_minutes, do: @magic_link_validity_in_minutes
+  def change_email_validity_in_days, do: @change_email_validity_in_days
+
   schema "users_tokens" do
     field :token, :binary
     field :context, :string

@@ -237,7 +237,7 @@ defmodule ArtsyNeighborWeb.DevLive.Styleguide do
                 class="font-wordmark text-2xl font-light"
                 style="font-variation-settings: 'SOFT' 100, 'WONK' 1;"
               >
-                Artsy Neighbor
+                {ArtsyNeighbor.platform_name()}
               </dd>
             </div>
           </dl>
