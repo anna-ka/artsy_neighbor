@@ -76,6 +76,16 @@ may have scrolled out); don't call it a failure.
 `fly certs list`: `<PHX_HOST>` and `www.<PHX_HOST>` both `Issued`.
 (Fly renews them by itself; this catches a domain or DNS problem.)
 
+The photos' address `photos.<PHX_HOST>` has its certificate from Tigris,
+not Fly (`docs/tigris.md` §3.6), so check it directly:
+
+```
+curl -sv -o /dev/null https://photos.<PHX_HOST>/ 2>&1 | grep -E "subject:|verify|HTTP/"
+```
+
+Expected: `subject: CN=photos.<PHX_HOST>`, `SSL certificate verify ok`,
+and `403 Forbidden` (Tigris doesn't list the bucket; that's fine).
+
 ## 6. Report
 
 A short table: check, result, ✓ or ✗. Then explain any ✗ in plain

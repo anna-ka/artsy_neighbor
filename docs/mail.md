@@ -81,6 +81,7 @@ DNS records are public, so sharing a screenshot of this table is safe.
 | NS (×2) | `@` | `ns43`/`ns44.domaincontrol.com` | GoDaddy runs the DNS | GoDaddy; never touch |
 | SOA | `@` | primary nameserver | DNS housekeeping | GoDaddy; never touch |
 | CNAME | `www` | `localpalette.ca` | `www.` goes where the bare domain goes | GoDaddy |
+| CNAME | `photos` | `an-preview-g3ukxp-photos.t3.tigrisbucket.io` | the photos' address: our public Tigris bucket. Must stay: Tigris renews its certificate through it | us, 2026-12-18; `docs/tigris.md` §3.6 |
 | CNAME | `_domainconnect` | `_domainconnect.gd.domaincontrol.com` | lets services like Google add records when you sign in to GoDaddy | GoDaddy |
 | TXT | `_dmarc` | `v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:dmarc_rua@onsecureserver.net;` | DMARC: mail claiming to be from us that fails the checks goes to spam; reports go to GoDaddy | GoDaddy; report address to change (§4) |
 | MX | `@` | `smtp.google.com`, priority 1 | mail *to* `@localpalette.ca` goes to Google | Google |

@@ -73,9 +73,10 @@ which she wants to try as soon as possible)
   domain (the same app goes public in June). DNS at GoDaddy, Fly's
   certificates for it and `www.`, and the redirect of `www.` and the
   fly.dev address (`Plugs.CanonicalHost`, a permanent 301, her choice)
-  done 2026-12-18; `docs/deploy.md` §4.7. **Still to do:** photos
-  from `photos.localpalette.ca` (#41; a friend with Malwarebytes or
-  similar sees no photos today).
+  done 2026-12-18; `docs/deploy.md` §4.7. Photos from
+  `photos.localpalette.ca` (#41) done the same day
+  (`docs/tigris.md` §3.6). To do: ask the friend with Malwarebytes
+  whether photos show now.
 - **The name LocalPalette** in the header, page titles (still "Artsy
   Neighbor") and the mail's sender (#14, audit C-13).
 - **A way to send feedback:** `/contactus` shows a form that sends
@@ -496,15 +497,6 @@ goes straight into the order of work, in the round where it belongs.
   mails (`UserNotifier`) and review requests (`ReviewNotifier`). An
   older idea: mail the buyer when the vendor schedules the pick-up.
   Decide with real mail whether it's wanted.
-- **#41 Photos from our own domain.** On the preview, Malwarebytes
-  (web protection) blocked both buckets' `*.t3.tigrisfiles.io`
-  addresses as unsafe: security tools judge shared file-hosting
-  domains by reputation. Nothing is wrong with our setup. Fix: point
-  `photos.localpalette.ca` at the public bucket (a CNAME record plus
-  `fly storage update ... --custom-domain`; check Tigris' current docs
-  on whether the bucket name must match) and set the `PHOTOS_BASE_URL`
-  secret, which `config/runtime.exs` already reads. The private bucket
-  needs nothing: browsers never load from it.
 
 **2. The bugs**
 - **Username typed instead of email at log-in** (found 2026-11-04 on

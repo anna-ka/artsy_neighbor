@@ -450,8 +450,9 @@ deploy. Fly's address works the whole time. Browsers that already got
 the 301 keep going from fly.dev to `localpalette.ca` by themselves
 (a 301 is remembered), so the domain should keep pointing at the app.
 
-**Still to do:** photos from `photos.localpalette.ca` (#41 in
-`NOTES.md`; `docs/tigris.md`).
+**Photos** load from `photos.localpalette.ca` since the same day: a
+CNAME to the public Tigris bucket and the `PHOTOS_BASE_URL` secret
+(`docs/tigris.md` §3.6).
 
 ---
 

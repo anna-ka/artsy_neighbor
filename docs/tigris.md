@@ -36,7 +36,7 @@ is the username/password our app uses to sign in to Tigris.
 | Private bucket | `$APP-originals` | `source.webp` per photo; only readable with the key |
 | Key | made by `fly storage create` for the public bucket; its name ends in `_photos` | Read-Write on both buckets (§3.3) |
 | API address | `https://t3.storage.dev` | where the app sends uploads (signed) |
-| Public address | `https://$APP-photos.t3.tigrisfiles.io` | where browsers load photos from |
+| Public address | `https://photos.localpalette.ca` since 2026-12-18 (§3.6) | where browsers load photos from; Tigris' own `https://$APP-photos.t3.tigrisfiles.io` still works too |
 
 **In the app:** `ArtsyNeighbor.Storage.S3` (`lib/artsy_neighbor/storage/s3.ex`),
 switched on in `config/runtime.exs` for production only. Dev and tests
@@ -59,11 +59,11 @@ that, $0.02 per GB per month. Checked 2026-11-14.
   own copy; nothing on our side can take that back. Everyone else (new
   visitors, search engines) gets "not found" once the files are
   deleted (§3.5 check 6). Accepted: those viewers had already seen it.
-- **Visitors' security software may block photo addresses.** The
-  developer's Malwarebytes blocked both `*.t3.tigrisfiles.io` addresses
-  as unsafe (a shared domain; nothing wrong in our setup) until they
-  were added to its Allow list. Fix before testers: our own photo
-  domain (`NOTES.md` #41).
+- **Visitors' security software blocked Tigris' photo addresses.**
+  Malwarebytes blocked both `*.t3.tigrisfiles.io` addresses as unsafe
+  (a shared domain; nothing wrong in our setup). Since 2026-12-18
+  pages load photos from our own `photos.localpalette.ca` (§3.6,
+  `NOTES.md` #41).
 - **No backup of the buckets yet.** A manual copy to the Mac and a
   schedule come later (`NOTES.md`, step 2c).
 - **Photos uploaded before Tigris are gone** (they were on the
@@ -301,6 +301,74 @@ Then:
    ~150–170 MB above the ~310 MB at rest. Conclusions in `NOTES.md`
    step 2c.
 
+### 3.6 Our own photo address: photos.localpalette.ca (done 2026-12-18)
+
+Why: security tools judge a shared file-hosting domain like
+`tigrisfiles.io` by reputation, and Malwarebytes blocked it (§2). Our
+own subdomain has a clean record. Only the **public** bucket gets one:
+browsers never load from the private one. Done after the site moved to
+`localpalette.ca` (`docs/deploy.md` §4.7). No code change:
+`config/runtime.exs` reads `PHOTOS_BASE_URL`.
+
+Tigris' instructions (https://www.tigrisdata.com/docs/buckets/custom-domain/,
+read 2026-12-18): "The bucket name does not need to match the custom
+domain name" (older instructions said it must, so check again on a
+rebuild); a CNAME to `<bucket>.t3.tigrisbucket.io`; Tigris gets and
+renews the certificate itself, **as long as the CNAME stays in place**.
+
+**1. The DNS record** (GoDaddy → `localpalette.ca` → DNS → Add New
+Record; the whole table: `docs/mail.md` §2.2):
+
+| Type | Name | Value |
+|---|---|---|
+| CNAME | `photos` | `$APP-photos.t3.tigrisbucket.io` (on 2026-12-18 `an-preview-g3ukxp-photos.t3.tigrisbucket.io`) |
+
+Check it has arrived (it had within a minute):
+
+```
+curl -s "https://dns.google/resolve?name=photos.localpalette.ca&type=CNAME"
+```
+
+**2. Tell the bucket** (it asks to confirm that the CNAME exists):
+
+```
+fly storage update $APP-photos --custom-domain photos.localpalette.ca
+```
+
+It printed only the bucket's status (`Public │ True`), not the domain.
+
+**3. Check before switching the app over.** The certificate was there
+at once:
+
+```
+curl -sv -o /dev/null https://photos.localpalette.ca/ 2>&1 | grep -E "subject:|issuer:|verify|HTTP/"
+#  subject: CN=photos.localpalette.ca
+#  issuer: C=US; O=Let's Encrypt; CN=YE2
+#  SSL certificate verify ok.
+# < HTTP/1.1 403 Forbidden      (expected: Tigris doesn't list a bucket)
+```
+
+Then one existing photo (right-click a photo on the site → Copy Image
+Address) through both addresses: both gave `200`, `image/webp`, the
+same size.
+
+**4. Switch the app over:**
+
+```
+fly secrets set PHOTOS_BASE_URL=https://photos.localpalette.ca
+```
+
+With `https://` and no `/` at the end. Setting a secret restarts the
+Machine (no build; it became version 25). From then on every page
+uses the new address, for old photos too: the database stores keys,
+not addresses (`Images.url/2`).
+
+**5. Check in the browser:** reload a page with photos; Copy Image
+Address starts with `https://photos.localpalette.ca/`; a new upload
+works. On 2026-12-18 on the laptop: an existing photo and a newly
+uploaded one both had `photos.localpalette.ca` addresses; photos
+showed on the iPhone too.
+
 ## 4. Look-only commands
 
 | Command | Shows |
@@ -341,6 +409,12 @@ differs from Fly's (x86), but the Debian packages are the same.
 Afterwards `docker image rm artsy-neighbor-check` frees the space.
 
 ## 6. Undoing it
+
+- **Back to Tigris' own photo address** (§3.6): `fly secrets unset
+  PHOTOS_BASE_URL` (restarts the app); then, if wanted,
+  `fly storage update $APP-photos --clear-custom-domain` and delete the
+  `photos` CNAME at GoDaddy. Don't delete the CNAME while the custom
+  domain is in use: Tigris can't renew its certificate without it.
 
 - **Back to the old code:** `fly releases --image`, then
   `fly deploy --image <earlier image>` (deploy.md §6). The old code
