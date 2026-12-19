@@ -82,7 +82,12 @@ which she wants to try as soon as possible)
 - **On the iPhone, logging in or out brings back the site password
   prompt** (W5, W10). The site password is the browser's own box
   (basic auth), which our log-out shouldn't touch; iPhone Safari seems
-  to forget it. To investigate.
+  to forget it. To investigate. 2026-12-19: every refused request is
+  now logged ("Site password asked: ..." in `Plugs.SitePassword`:
+  path, whether a password was sent, where from, device), to find the
+  cause before choosing a fix (her choice; the other option was our
+  own password page with a cookie instead of the browser's box).
+  Remove or keep the log line once settled.
 - **Dashboard on the phone:** "Deactivate profile" and "Your profile is
   visible to the public" spill out of the card to the right (W6).
 - **"Done, back to order" shows on the works' review page before the
@@ -367,6 +372,22 @@ through Stripe's real artist sign-up and checkout with its test card
 numbers. Nothing is charged, and the work is the first step of the
 real integration.
 
+**Ranking and reputation** (her items, moved up from "Before public
+launch" on 2026-12-19: she sees them as the main way to keep poor
+work and unreliable vendors from taking over, so they come before
+the second round; details below)
+- **Ranking by reviews:** works and artists ranked by their stars
+  (and perhaps by sales), used for the order in search, lists and on
+  the home page. Shops that are nearly empty or never answer are
+  ranked down.
+- **For each artist, visibly:** average time to answer messages, and
+  when they were last on the site (W9).
+- **For each buyer, visibly:** their stars from artists' reviews
+  follow them, so a vendor sees them before accepting an order.
+- **Self-dealing:** nothing stops a vendor ordering from themselves
+  (S-18), a route to fake reviews; moved up from "Before public
+  launch" on 2026-12-19, since stars will decide the ranking.
+
 **Buyers and vendors**
 - **The buyer's panel to add works from the chat** (W8), like the
   vendor's, plus a search box in both panels for artists with dozens
@@ -403,16 +424,9 @@ real integration.
 - **Real payments** (#3, #4), from the plan doc and the test-mode
   round: live mode, payouts to artists, refunds and the vendor's undo,
   disputes, the site's fee. A big chunk: start early in this stage.
-- **Self-regulation** (her items): a ranking of artists by popularity
-  (something ready-made, hopefully), and for each user when they last
-  logged in; on the artist's profile perhaps also the average time to
-  answer messages (W9). Some shops will be nearly empty and never
-  answer; buyers should be warned and such shops ranked down.
 - User anonymization, "forget me" (#9).
 - A thorough security audit, including a human reviewer (#21).
 - Content-Security-Policy (S-13); session cookie encryption (S-18).
-- Self-dealing: nothing stops a vendor ordering from themselves (S-18),
-  a route to fake reviews.
 - "Request to buy" pressed twice at once can make two orders (C-6
   notes).
 - A work should always have a category.
@@ -630,6 +644,32 @@ goes straight into the order of work, in the round where it belongs.
     weekly (~US$9–11/month expected).
   - The same review for every later service (domain registrar, mail
     service, Stripe, logging service).
+
+**Ranking and reputation** (added 2026-12-19; to plan in its own
+session, questions only so far)
+- **Few reviews:** a plain average puts one 5-star review above forty
+  4.8s. The usual fix is a weighted average that pulls towards the
+  site's mean until there are enough reviews (a "Bayesian average").
+  Also: how new artists with no reviews get seen at all, and whether
+  "most recent" stays an option next to "best rated".
+- **What counts:** stars only, or also completed orders, answer time,
+  how full the shop is. Works vs artists: a work has few reviews, so
+  perhaps it borrows from its artist's.
+- **Hidden reviews:** reviews are hidden from the public for the
+  review window unless both sides wrote ("Windows" in `reviews.ex`);
+  the ranking must use only what is public, or it leaks them.
+- **Answer time:** from the conversation events (time from a buyer's
+  message to the artist's next reply). Which messages count (only the
+  first of a run? nights?), and over what period (last 90 days?).
+  Shown roughly ("usually answers within a day").
+- **Last seen:** a `last_seen_at` on the user, updated at most every
+  few minutes (not on every request). Shown roughly ("active this
+  week"); a privacy question for the policy.
+- **Buyers' stars:** buyer reviews aren't public today. Decide who
+  sees them (only artists the buyer orders from or writes to?), and
+  what a vendor sees for a buyer with no reviews yet.
+- **Gaming:** self-dealing (S-18) is fixed in the same group, since
+  stars decide the ranking.
 
 **Likely reworks**
 - **#46 The onboarding rework** (its own planned session, probably with

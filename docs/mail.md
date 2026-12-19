@@ -7,8 +7,9 @@ companion to `docs/deploy.md` (the app and database) and
 
 **Status:** part 1 (Google Workspace, the mailbox people read) set up
 and checked 2026-12-17. Part 2 (Postmark, the mail the site sends) set up
-and deployed 2026-12-18 (v27), checks 1–3 of §3.5 passed; waiting for
-Postmark's approval to send to other domains (§3).
+and deployed 2026-12-18 (v27), checks 1–3 of §3.5 passed; Postmark
+approved the account 2026-12-19, so it can now send to any address
+(the checks of #10 are next).
 
 Never put a password, API token or secret in this file. They live in
 the services themselves, in Fly's secrets, and in the developer's
@@ -111,7 +112,7 @@ authentication**; it can take up to a day.
    `spf=pass`, `dkim=pass header.i=@localpalette.ca` and
    `dmarc=pass`. All three passed.
 
-## 3. Part 2: Postmark (set up 2026-12-18; approval pending)
+## 3. Part 2: Postmark (set up 2026-12-18; approved 2026-12-19)
 
 The site's own emails (log-in links, confirmations, email change,
 review requests) go out through Postmark. The sender is
@@ -133,7 +134,7 @@ reply to a log-in or review email bounces.
    the account by hand, it only sends to addresses at our own domain
    (e.g. `anna@localpalette.ca`). Request approval from the account
    page, describing the site and that only transactional mail goes
-   out.
+   out. (Ours was approved 2026-12-19.)
 
 ### 3.2 The sender domain and its DNS records
 
