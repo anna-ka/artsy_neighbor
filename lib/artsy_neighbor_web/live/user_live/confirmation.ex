@@ -9,10 +9,10 @@ defmodule ArtsyNeighborWeb.UserLive.Confirmation do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="mx-auto max-w-sm">
+    <Layouts.artsy_main flash={@flash} nav_categories={@nav_categories} current_scope={@current_scope}>
+      <div class="mx-auto max-w-sm space-y-4">
         <div class="text-center">
-          <.header>Welcome {@user.email}</.header>
+          <.header>Welcome, {@user.username}</.header>
         </div>
 
         <.form
@@ -70,10 +70,11 @@ defmodule ArtsyNeighborWeb.UserLive.Confirmation do
         </.form>
 
         <p :if={!@user.confirmed_at} class="alert alert-outline mt-8">
-          Tip: If you prefer passwords, you can enable them in the user settings.
+          Tip: if you'd rather log in with a password, you can set one in
+          your account settings.
         </p>
       </div>
-    </Layouts.app>
+    </Layouts.artsy_main>
     """
   end
 

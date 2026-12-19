@@ -87,7 +87,9 @@ which she wants to try as soon as possible)
   path, whether a password was sent, where from, device), to find the
   cause before choosing a fix (her choice; the other option was our
   own password page with a cookie instead of the browser's box).
-  Remove or keep the log line once settled.
+  Remove or keep the log line once settled. Same day, after deploying
+  it: not reproduced (she logged in and out on the iPhone several
+  times). Kept open, with the log line, in case it comes back.
 - **Dashboard on the phone:** "Deactivate profile" and "Your profile is
   visible to the public" spill out of the card to the right (W6).
 - **"Done, back to order" shows on the works' review page before the
@@ -489,6 +491,12 @@ goes straight into the order of work, in the round where it belongs.
   aliases (`name+buyer1@gmail.com`) give unlimited test addresses.
   Email change exists (`/users/settings`, from `phx.gen.auth`) and
   only needs a check and an easier place to find it.
+  2026-12-19 (after Postmark's approval): registration with an outside
+  address, log-in and password change worked. Email change worked too,
+  but looked broken: its link needs one to be logged in, and said only
+  "You must log in". Now the log-in page and the email say to log in
+  with the current address first. Still to check: review requests,
+  a non-Gmail address, replies reaching hello@.
 - **Which mails the site sends (#2):** today log-in and email-change
   mails (`UserNotifier`) and review requests (`ReviewNotifier`). An
   older idea: mail the buyer when the vendor schedules the pick-up.

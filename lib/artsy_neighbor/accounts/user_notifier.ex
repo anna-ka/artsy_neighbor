@@ -34,7 +34,9 @@ defmodule ArtsyNeighbor.Accounts.UserNotifier do
 
     #{url}
 
-    The link works for #{days} days.
+    The link works for #{days} days. If the site asks you to log in
+    first, use your current address (the one you are changing from);
+    the change then goes through.
 
     If you didn't ask for this, you can ignore this email: your account
     keeps its current address.

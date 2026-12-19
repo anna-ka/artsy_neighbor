@@ -434,12 +434,24 @@ defmodule ArtsyNeighborWeb.UserAuth do
       conn
     else
       conn
-      |> put_flash(:error, "You must log in to access this page.")
+      |> put_flash(:error, must_log_in_message(conn.request_path))
       |> maybe_store_return_to()
       |> redirect(to: ~p"/users/log-in")
       |> halt()
     end
   end
+
+  # The link in the email-change email needs the person logged in (in
+  # this browser), with the address they are changing from. Without a
+  # word about that, the plain message read as if the link was broken.
+  # After logging in they come back to the link (maybe_store_return_to),
+  # and the change goes through.
+  defp must_log_in_message("/users/settings/confirm-email/" <> _token) do
+    "To finish changing your email address, please log in first, " <>
+      "with your current address (the one you are changing from)."
+  end
+
+  defp must_log_in_message(_path), do: "You must log in to access this page."
 
   @doc """
   Plug for routes that require an administrator to be authenticated.

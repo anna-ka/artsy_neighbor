@@ -206,7 +206,44 @@ defmodule ArtsyNeighborWeb.UserLive.SettingsTest do
       assert {:redirect, %{to: path, flash: flash}} = redirect
       assert path == ~p"/users/log-in"
       assert %{"error" => message} = flash
-      assert message == "You must log in to access this page."
+
+      assert message ==
+               "To finish changing your email address, please log in first, " <>
+                 "with your current address (the one you are changing from)."
+    end
+
+    test "after logging in, the link changes the email",
+         %{email: email, user: user} do
+      # A password first (setting one deletes the user's tokens), then
+      # a fresh link.
+      user = set_password(user)
+
+      token =
+        extract_user_token(fn url ->
+          Accounts.deliver_user_update_email_instructions(%{user | email: email}, user.email, url)
+        end)
+
+      # Opened while logged out: sent to log in, the link remembered.
+      conn = get(build_conn(), ~p"/users/settings/confirm-email/#{token}")
+      assert redirected_to(conn) == ~p"/users/log-in"
+
+      # Logging in (with the old address) comes back to the link.
+      conn =
+        conn
+        |> recycle()
+        |> post(~p"/users/log-in", %{
+          "user" => %{"email" => user.email, "password" => valid_user_password()}
+        })
+
+      assert redirected_to(conn) == ~p"/users/settings/confirm-email/#{token}"
+
+      {:error, {:live_redirect, %{to: path, flash: flash}}} =
+        conn |> recycle() |> live(~p"/users/settings/confirm-email/#{token}")
+
+      assert path == ~p"/users/settings"
+      assert flash["info"] == "Email changed successfully."
+      assert Accounts.get_user_by_email(email)
+      refute Accounts.get_user_by_email(user.email)
     end
   end
 end
