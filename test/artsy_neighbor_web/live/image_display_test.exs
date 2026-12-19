@@ -92,16 +92,18 @@ defmodule ArtsyNeighborWeb.ImageDisplayTest do
   end
 
   describe "category pictures" do
-    test "a category without a picture stores nil and its page shows the placeholder",
+    test "a category without a picture stores nil and its card shows the placeholder",
          %{conn: conn} do
       category = ArtsyNeighbor.CategoriesFixtures.category_fixture(%{main_img: nil})
 
       # Placeholders are shown, never stored.
       assert category.main_img == nil
 
-      {:ok, view, _html} = live(conn, ~p"/categories/#{category}")
+      {:ok, view, _html} = live(conn, ~p"/categories")
 
-      assert has_element?(view, ~s(img[src="#{ArtsyNeighbor.Images.placeholder(:category)}"]))
+      # The category card draws its picture as a background image.
+      placeholder = ArtsyNeighbor.Images.placeholder(:category)
+      assert has_element?(view, ~s<[style*="url(#{placeholder})"]>)
     end
   end
 

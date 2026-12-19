@@ -61,7 +61,6 @@ defmodule ArtsyNeighborWeb.Router do
       live "/artists/:id/reviews", ArtistLive.Show, :reviews
 
       live "/categories", CategoryLive.Index, :index
-      live "/categories/:id", CategoryLive.Show, :show
 
       live "/offer-art", OfferArtLive
     end

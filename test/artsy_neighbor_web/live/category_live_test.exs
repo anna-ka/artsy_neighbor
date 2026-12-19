@@ -17,27 +17,13 @@ defmodule ArtsyNeighborWeb.CategoryLiveTest do
     end
   end
 
-  describe "Show" do
-    test "displays category page", %{conn: conn} do
+  describe "the menu's category bar" do
+    test "each category opens the works list filtered by that category", %{conn: conn} do
       category = category_fixture()
-      {:ok, _live, html} = live(conn, ~p"/categories/#{category}")
-      assert html =~ category.name
-    end
+      {:ok, view, _html} = live(conn, ~p"/categories")
 
-    test "redirects with a flash when the category is archived", %{conn: conn} do
-      {:ok, archived} = category_fixture() |> ArtsyNeighbor.Categories.soft_delete_category()
-
-      assert {:error, {:live_redirect, %{to: "/categories", flash: flash}}} =
-               live(conn, ~p"/categories/#{archived}")
-
-      assert flash["error"] == "Category not found."
-    end
-
-    test "redirects with a flash when the category does not exist", %{conn: conn} do
-      assert {:error, {:live_redirect, %{to: "/categories", flash: flash}}} =
-               live(conn, ~p"/categories/0")
-
-      assert flash["error"] == "Category not found."
+      link = ~s(#category-bar a[href="/products?category_id=#{category.id}"])
+      assert has_element?(view, link, category.name)
     end
   end
 end

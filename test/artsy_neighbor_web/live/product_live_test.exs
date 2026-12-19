@@ -23,6 +23,42 @@ defmodule ArtsyNeighborWeb.ProductLiveTest do
       {:ok, _live, html} = live(conn, ~p"/products")
       assert html =~ product.title
     end
+
+    test "with a category chosen, the heading names it and shows its description",
+         %{conn: conn} do
+      category =
+        ArtsyNeighbor.CategoriesFixtures.category_fixture(%{description: "Made of clay."})
+
+      {:ok, view, _html} = live(conn, ~p"/products?#{[category_id: category.id]}")
+
+      assert has_element?(view, "#works-heading h1", category.name)
+      assert has_element?(view, "#works-heading p", "Made of clay.")
+      refute has_element?(view, "#works-heading h1", "List of products")
+    end
+
+    test "the heading follows the category chosen in the filter form", %{conn: conn} do
+      category = ArtsyNeighbor.CategoriesFixtures.category_fixture()
+      {:ok, view, _html} = live(conn, ~p"/products")
+      assert has_element?(view, "#works-heading h1", "List of products")
+
+      view
+      |> form("#filter-form", %{"category_id" => to_string(category.id)})
+      |> render_change()
+
+      assert has_element?(view, "#works-heading h1", category.name)
+    end
+
+    test "an archived category isn't named; the works list is shown as usual",
+         %{conn: conn} do
+      {:ok, archived} =
+        ArtsyNeighbor.CategoriesFixtures.category_fixture()
+        |> ArtsyNeighbor.Categories.soft_delete_category()
+
+      {:ok, view, _html} = live(conn, ~p"/products?#{[category_id: archived.id]}")
+
+      assert has_element?(view, "#works-heading h1", "List of products")
+      refute has_element?(view, "#works-heading", archived.name)
+    end
   end
 
   describe "Show" do

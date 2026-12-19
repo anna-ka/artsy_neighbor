@@ -63,6 +63,29 @@ defmodule ArtsyNeighborWeb.SuspendedArtistTest do
     refute has_element?(view, "#artist-account-warning")
   end
 
+  # On opening, the page's scroll hook (assets/js/app.js) scrolls no
+  # further than the top of the element marked data-chat-keep. The
+  # scrolling itself needs a browser; this checks the mark is on the
+  # warning when one shows, so a buyer on a small phone always sees it.
+  test "the page keeps the warning on the screen, or else the header", %{conn: conn} do
+    %{buyer: buyer, owner: owner, conv: conv} = conversation()
+    conn = log_in_user(conn, buyer)
+
+    {:ok, view, _html} = live(conn, ~p"/messages/#{conv.id}")
+    assert has_element?(view, "#conversation-header[data-chat-keep]")
+    assert has_element?(view, "[data-chat-end] form[phx-submit=post_msg]")
+
+    {:ok, _} = Accounts.suspend_user(owner)
+    {:ok, view, _html} = live(conn, ~p"/messages/#{conv.id}")
+    assert has_element?(view, "#artist-account-warning[data-chat-keep]")
+    refute has_element?(view, "#conversation-header[data-chat-keep]")
+
+    {:ok, _} = Accounts.soft_delete_user(owner)
+    {:ok, view, _html} = live(conn, ~p"/messages/#{conv.id}")
+    assert has_element?(view, "#artist-removed-warning[data-chat-keep]")
+    refute has_element?(view, "#conversation-header[data-chat-keep]")
+  end
+
   test "the buyer's list of conversations says there is an account problem", %{conn: conn} do
     %{buyer: buyer, owner: owner, conv: conv} = conversation()
     conn = log_in_user(conn, buyer)

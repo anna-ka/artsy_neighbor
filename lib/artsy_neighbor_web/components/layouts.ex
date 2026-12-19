@@ -100,7 +100,7 @@ defmodule ArtsyNeighborWeb.Layouts do
         <ul class="category-bar-track" data-scroll-track>
           <li><.link navigate={~p"/categories"}>All categories</.link></li>
           <li :for={category <- @nav_categories}>
-            <.link navigate={~p"/categories/#{category}"}>{category.name}</.link>
+            <.link navigate={~p"/products?#{[category_id: category.id]}"}>{category.name}</.link>
           </li>
         </ul>
         <button

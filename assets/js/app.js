@@ -28,8 +28,22 @@ import topbar from "../vendor/topbar"
 import {PhotoShrink} from "./photo_shrink"
 
 // The message list of a conversation (ConversationLive.Show). It opens
-// scrolled down to the newest message. After a change it looks at what
-// changed:
+// scrolled down to the newest message. On a phone the header pushes the
+// list down so far that its end, and the message box under it, start
+// below the screen, and a short list doesn't scroll inside itself; so
+// on opening the hook also scrolls the page, just enough to bring the
+// end of the chat (the element marked data-chat-end, or the list
+// itself) onto the screen (showChatEnd). It never scrolls the element
+// marked data-chat-keep (a warning about the artist, or else the header
+// with the other person's name) off the top of the screen: on a small
+// phone that matters more than seeing the message box at once. Where
+// everything fits, nothing moves. When the conversation was opened by a
+// click on this site (a LiveView navigation), LiveView has already
+// asked, before the hook starts, to scroll the page to the top in the
+// next animation frame; so the hook scrolls once more in that frame
+// too, after LiveView (frames run in the order they were asked for).
+// The second time does nothing if the end is already on the screen.
+// After a change it looks at what changed:
 // - earlier messages added at the top ("Show earlier messages"): shows
 //   them, filling most of the box, with the message that used to be
 //   first still in sight near the bottom of the box, so the person
@@ -37,19 +51,27 @@ import {PhotoShrink} from "./photo_shrink"
 // - a new message at the bottom: scrolls down to it, but only if the
 //   person was already at (or near) the bottom, or the message is their
 //   own (the server marks those data-mine). Someone reading older
-//   messages higher up keeps their place when the other side writes;
+//   messages higher up keeps their place when the other side writes.
+//   A short list grows with each message and pushes the message box
+//   down the page; if the box was on the screen before, the page
+//   follows so that it stays there;
 // - a message changed in place (deleted): nothing moves.
 // beforeUpdate notes the first and last message, and whether the list
 // was at the bottom, just before LiveView changes the list; updated
 // compares.
 const ScrollToBottom = {
-  mounted() { this.scrollToBottom() },
+  mounted() {
+    this.scrollToBottom()
+    this.showChatEnd()
+    window.requestAnimationFrame(() => this.showChatEnd())
+  },
   beforeUpdate() {
     this.oldFirst = this.el.firstElementChild
     this.oldLast = this.el.lastElementChild
     // "Near": within 40 pixels, about one line of text.
     const distanceFromBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight
     this.wasNearBottom = distanceFromBottom < 40
+    this.chatEndWasOnScreen = this.chatEnd().getBoundingClientRect().bottom <= window.innerHeight
   },
   updated() {
     const first = this.el.firstElementChild
@@ -61,7 +83,10 @@ const ScrollToBottom = {
       this.showEarlierAbove(this.oldFirst)
     } else if (addedAtBottom) {
       const isMine = last && last.hasAttribute("data-mine")
-      if (this.wasNearBottom || isMine) this.scrollToBottom()
+      if (this.wasNearBottom || isMine) {
+        this.scrollToBottom()
+        if (this.chatEndWasOnScreen) this.showChatEnd()
+      }
     }
   },
   // Scrolls so that oldFirst's top is three quarters of the way down
@@ -72,7 +97,20 @@ const ScrollToBottom = {
     const oldFirstTop = oldFirst.getBoundingClientRect().top - boxTop + this.el.scrollTop
     this.el.scrollTop = Math.max(0, oldFirstTop - this.el.clientHeight * 0.75)
   },
-  scrollToBottom() { this.el.scrollTop = this.el.scrollHeight }
+  scrollToBottom() { this.el.scrollTop = this.el.scrollHeight },
+  chatEnd() { return document.querySelector("[data-chat-end]") || this.el },
+  showChatEnd() {
+    // How far the end is below the bottom of the screen, plus a little
+    // room under it.
+    let distance = this.chatEnd().getBoundingClientRect().bottom - window.innerHeight + 16
+    // But no further than the top of what must stay on the screen,
+    // with a little room above it. If the person has already scrolled
+    // it away themselves, there is nothing to keep.
+    const keep = document.querySelector("[data-chat-keep]")
+    const keepTop = keep ? keep.getBoundingClientRect().top : -1
+    if (keepTop >= 0) distance = Math.min(distance, keepTop - 8)
+    if (distance > 0) window.scrollBy(0, distance)
+  }
 }
 
 // The bio on the artist page (ArtistLive.Show). The server shortens it

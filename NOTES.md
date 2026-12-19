@@ -79,16 +79,10 @@ which she wants to try as soon as possible)
   whether photos show now.
 
 **2. The bugs**
-- **The menu's category links lead to an unfinished page** (W2):
-  `/categories/:id` only says "Products coming soon"
-  (`CategoryLive.Show`). Point the menu at the works list filtered by
-  category, as the home page's tiles do; remove or finish the page.
 - **On the iPhone, logging in or out brings back the site password
   prompt** (W5, W10). The site password is the browser's own box
   (basic auth), which our log-out shouldn't touch; iPhone Safari seems
   to forget it. To investigate.
-- **A conversation on the phone opens at its oldest message**, not the
-  newest (W8).
 - **Dashboard on the phone:** "Deactivate profile" and "Your profile is
   visible to the public" spill out of the card to the right (W6).
 - **"Done, back to order" shows on the works' review page before the

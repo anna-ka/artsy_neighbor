@@ -127,8 +127,16 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
           <%!-- Left: chat panel --%>
           <div class="lg:col-span-2">
-            <%!-- Conversation header --%>
-            <div class="flex items-center gap-3 mb-6 pb-4 border-b border-base-200">
+            <%!-- Conversation header. data-chat-keep (here, or on the
+                 warning when one shows): when the conversation opens, the
+                 list's scroll hook scrolls the page no further than this
+                 element's top, so the person always sees who they write
+                 to and, above all, a warning about the artist. --%>
+            <div
+              id="conversation-header"
+              data-chat-keep={is_nil(@buyer_warning)}
+              class="flex items-center gap-3 mb-6 pb-4 border-b border-base-200"
+            >
               <div class="avatar placeholder">
                 <div class="w-11 h-11 rounded-full overflow-hidden bg-base-300 flex items-center justify-center">
                   <%= if @is_system do %>
@@ -175,6 +183,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
             <div
               :if={@buyer_warning == :profile_removed}
               id="artist-removed-warning"
+              data-chat-keep
               role="alert"
               class="alert alert-warning mb-6 text-base"
             >
@@ -185,6 +194,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
             <div
               :if={@buyer_warning == :account_problem}
               id="artist-account-warning"
+              data-chat-keep
               role="alert"
               class="alert alert-warning mb-6 text-base"
             >
@@ -282,15 +292,22 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
               </li>
             </ul>
 
-            <%!-- A vendor whose profile was removed can read but not write. --%>
-            <div :if={@removed_vendor} class="border-t border-base-200 pt-4">
+            <%!-- A vendor whose profile was removed can read but not write.
+                 data-chat-end (here and on the compose area): on opening,
+                 the list's scroll hook scrolls the page until this is on
+                 the screen. --%>
+            <div :if={@removed_vendor} data-chat-end class="border-t border-base-200 pt-4">
               <p id="removed-vendor-notice" class="text-base-content/70">
                 {removed_vendor_message()}
               </p>
             </div>
 
             <%!-- Compose area — hidden for system conversations (users cannot reply to the platform) --%>
-            <div :if={not @is_system and not @removed_vendor} class="border-t border-base-200 pt-4">
+            <div
+              :if={not @is_system and not @removed_vendor}
+              data-chat-end
+              class="border-t border-base-200 pt-4"
+            >
               <.form
                 for={@form}
                 id={"new_msg-#{@message_key}"}

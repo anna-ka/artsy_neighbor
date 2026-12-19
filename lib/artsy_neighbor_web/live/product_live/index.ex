@@ -33,10 +33,16 @@ defmodule ArtsyNeighborWeb.ProductLive.Index do
       |> stream(:products, Products.filter_products(filters), reset: true)
       |> assign(categories: categories)
       |> assign(form: to_form(filters))
-      |> assign(from_category: Map.has_key?(filters, "category_id"))
+      |> assign(category: chosen_category(filters))
 
     {:noreply, socket}
   end
+
+  # The category the works are filtered by, if any, for the heading: the
+  # menu's category links and the category tiles open this page with
+  # one. nil without a category, or for one that isn't active.
+  defp chosen_category(%{"category_id" => id}), do: ArtsyNeighbor.Categories.get_category(id)
+  defp chosen_category(_filters), do: nil
 
   def render(assigns) do
     ~H"""
@@ -48,11 +54,15 @@ defmodule ArtsyNeighborWeb.ProductLive.Index do
       pending_reviews_as_buyer={@pending_reviews_as_buyer}
       pending_reviews_as_vendor={@pending_reviews_as_vendor}
     >
-      <section>
-        <.link :if={@from_category} navigate={~p"/categories"} class="btn btn-ghost btn-sm mb-4">
-          <.icon name="hero-arrow-left" class="size-4" /> Back to Categories
-        </.link>
-        <h1 class="text-4xl font-bold mt-6 text-black">List of products</h1>
+      <%!-- With a category chosen, the heading names it, with the
+           description the site's team wrote for it. --%>
+      <section id="works-heading">
+        <%= if @category do %>
+          <h1 class="text-4xl font-bold mt-6 text-black">{@category.name}</h1>
+          <p :if={@category.description} class="mt-2 text-lg">{@category.description}</p>
+        <% else %>
+          <h1 class="text-4xl font-bold mt-6 text-black">List of products</h1>
+        <% end %>
       </section>
 
       <section class="my-6">
