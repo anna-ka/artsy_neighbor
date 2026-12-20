@@ -158,32 +158,44 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
         </div>
 
         <%!-- Profile Card --%>
-        <div class="card card-side bg-base-200 shadow-sm">
-          <figure class="w-32 shrink-0">
-            <img
-              src={
-                Images.first_url(
-                  @artist.artist_images,
-                  :thumb,
-                  Images.placeholder(:artist)
-                )
-              }
-              alt={@artist.nickname}
-              class="h-full w-full object-cover"
-            />
-          </figure>
-          <div class="card-body">
-            <h2 class="card-title">{@artist.nickname}</h2>
-            <%!-- Status badge + toggle (hidden while confirming) --%>
-            <div :if={not @confirming_status} class="flex items-center gap-3">
-              <.status_badge status={@artist.status} />
-              <.button_artsy
-                :if={@artist.status != :removed}
-                phx-click="confirm_status_toggle"
-                variant="secondary"
-              >
-                {if @artist.status == :active, do: "De-activate profile", else: "Activate profile"}
-              </.button_artsy>
+        <div class="card bg-base-200 shadow-sm">
+          <div class="card-body min-w-0">
+            <%!-- Small photo, whole (not cropped), on the left; name, mediums and postcode beside it --%>
+            <div class="flex items-start gap-4">
+              <img
+                src={
+                  Images.first_url(
+                    @artist.artist_images,
+                    :thumb,
+                    Images.placeholder(:artist)
+                  )
+                }
+                alt={@artist.nickname}
+                class="max-h-28 max-w-24 shrink-0 rounded-md"
+              />
+              <div class="min-w-0 space-y-1">
+                <h2 class="card-title break-words">{@artist.nickname}</h2>
+                <p :if={mediums(@artist) != []} class="text-sm text-base-content/70">
+                  {Enum.join(mediums(@artist), " · ")}
+                </p>
+                <p class="text-sm text-base-content/70">{@artist.area_code}</p>
+              </div>
+            </div>
+            <%!-- Status badge and button on one row, the explanation under them (hidden while confirming) --%>
+            <%!-- On the phone: a little space above and below --%>
+            <div :if={not @confirming_status} class="space-y-1 py-2 sm:py-0">
+              <div class="flex flex-wrap items-center gap-3">
+                <.status_badge status={@artist.status} />
+                <.button_artsy
+                  :if={@artist.status != :removed}
+                  phx-click="confirm_status_toggle"
+                  variant="secondary"
+                >
+                  {if @artist.status == :active,
+                    do: "De-activate profile",
+                    else: "Activate profile"}
+                </.button_artsy>
+              </div>
               <p :if={@artist.status == :active} class="text-xs text-base-content/50">
                 Your profile is visible to the public
               </p>
@@ -191,8 +203,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
                 Your profile is hidden from the public
               </p>
             </div>
-
-            <%!-- Inline confirmation — shown after clicking the button --%>
+            <%!-- Inline confirmation — shown after clicking the button, across the whole card --%>
             <div
               :if={@confirming_status}
               class="rounded-lg border border-warning bg-warning/10 p-4 space-y-3"
@@ -203,7 +214,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
                   If you de-activate, visitors will no longer be able to find you or see your products.
                   Your work will not be lost — you can reactivate at any time.
                 </p>
-                <div class="flex gap-3">
+                <div class="flex flex-wrap gap-3">
                   <.button_artsy phx-click="toggle_status" variant="primary">
                     Yes, hide my profile
                   </.button_artsy>
@@ -218,7 +229,7 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
                   when you de-activated stay hidden for now — bringing them back individually is
                   coming soon.
                 </p>
-                <div class="flex gap-3">
+                <div class="flex flex-wrap gap-3">
                   <.button_artsy phx-click="toggle_status" variant="primary">
                     Yes, show my profile
                   </.button_artsy>
@@ -228,15 +239,11 @@ defmodule ArtsyNeighborWeb.VendorLive.Dashboard do
                 </div>
               <% end %>
             </div>
-            <p class="text-sm text-base-content/70">{@artist.area_code}</p>
-            <p :if={mediums(@artist) != []} class="text-sm text-base-content/70">
-              {Enum.join(mediums(@artist), " · ")}
-            </p>
             <p class="line-clamp-3">{@artist.bio}</p>
             <div class="card-actions mt-2">
               <.link
                 navigate={~p"/artists/#{@artist.id}" <> "?" <> URI.encode_query(return_to: "/vendor", return_label: "Artist Dashboard", preview: "1")}
-                class="btn btn-ghost btn-xs"
+                class="btn btn-ghost btn-xs -ml-2"
               >
                 Preview public profile →
               </.link>
