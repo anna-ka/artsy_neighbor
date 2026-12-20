@@ -90,8 +90,6 @@ which she wants to try as soon as possible)
   Remove or keep the log line once settled. Same day, after deploying
   it: not reproduced (she logged in and out on the iPhone several
   times). Kept open, with the log line, in case it comes back.
-- **"Done, back to order" shows on the works' review page before the
-  reviews are saved** (W8).
 - **To check together on the preview:** asking to buy a work in a
   conversation with an old pending request seemed to drop the old one
   (W8). The code adds the new work to the open order, and starts a new

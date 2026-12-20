@@ -96,6 +96,7 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
          |> assign(:days_left, days_left)
          |> assign(:products, products)
          |> assign(:reviews, reviews)
+         |> assign(:confirming_leave, false)
          |> assign(:page_title, "Review your items")}
     end
   end
@@ -163,8 +164,23 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
     end
   end
 
+  # "Done — back to order". If a card has stars or text that weren't
+  # submitted, ask first (only each card's own button saves; "Done"
+  # doesn't), so nothing typed is lost without a word.
   def handle_event("done", _params, socket) do
-    {:noreply, push_navigate(socket, to: ~p"/orders/#{socket.assigns.order.id}")}
+    if unsaved_titles(socket.assigns.products, socket.assigns.reviews) == [] do
+      {:noreply, back_to_order(socket)}
+    else
+      {:noreply, assign(socket, :confirming_leave, true)}
+    end
+  end
+
+  def handle_event("leave_without_saving", _params, socket) do
+    {:noreply, back_to_order(socket)}
+  end
+
+  def handle_event("stay", _params, socket) do
+    {:noreply, assign(socket, :confirming_leave, false)}
   end
 
   # Any other event, or one of the above with its fields missing (only a
@@ -173,6 +189,42 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
   # may hold review text.
   def handle_event(event, _params, socket) do
     UnexpectedEvent.reply(socket, __MODULE__, event)
+  end
+
+  defp back_to_order(socket) do
+    push_navigate(socket, to: ~p"/orders/#{socket.assigns.order.id}")
+  end
+
+  # The titles of the works whose card has stars or text the buyer
+  # hasn't submitted, in the page's order.
+  defp unsaved_titles(products, reviews) do
+    products
+    |> Enum.filter(fn product -> unsaved?(reviews[product.id]) end)
+    |> Enum.map(fn product -> product.title end)
+  end
+
+  # A card is unsaved when its form is showing and differs from what is
+  # saved: for a new review, any stars or text; for a review being
+  # edited, stars or text other than the saved ones.
+  defp unsaved?(state) do
+    form_showing = not state.submitted or state.editing
+
+    case state.existing_review do
+      nil ->
+        form_showing and (not is_nil(state.stars) or String.trim(state.body) != "")
+
+      saved ->
+        form_showing and
+          (state.stars != saved.stars or String.trim(state.body) != (saved.body || ""))
+    end
+  end
+
+  # "Heron", "Heron and Kelp", "Heron, Kelp and Shells".
+  defp join_titles([only]), do: only
+
+  defp join_titles(titles) do
+    {all_but_last, [last]} = Enum.split(titles, -1)
+    Enum.join(all_but_last, ", ") <> " and " <> last
   end
 
   # The product id sent by the browser, as an integer, if it is one of
@@ -226,7 +278,17 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
               %{r | submitted: true, editing: false, existing_review: saved_review, error: nil}
             end)
 
-          {:noreply, assign(socket, :reviews, reviews)}
+          # If that was the last unsaved card, the question after "Done"
+          # is answered: close it, so typing on another card later doesn't
+          # bring it back without "Done" being pressed again.
+          confirming_leave =
+            socket.assigns.confirming_leave and
+              unsaved_titles(socket.assigns.products, reviews) != []
+
+          {:noreply,
+           socket
+           |> assign(:reviews, reviews)
+           |> assign(:confirming_leave, confirming_leave)}
 
         {:error, :review_window_closed} ->
           {:noreply,
@@ -404,7 +466,34 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
           <% end %>
         </div>
 
-        <button phx-click="done" class="btn btn-ghost w-full">
+        <% unsaved = unsaved_titles(@products, @reviews) %>
+        <%!-- Asked after "Done" while a card has stars or text not yet submitted --%>
+        <div
+          :if={@confirming_leave and unsaved != []}
+          id="unsaved-reviews-warning"
+          class="rounded-lg border border-warning bg-warning/10 p-4 space-y-3"
+        >
+          <p class="font-semibold">
+            You haven't submitted your review of {join_titles(unsaved)}.
+          </p>
+          <p class="text-sm">
+            Leave anyway? What you wrote there will be lost.
+          </p>
+          <div class="flex flex-wrap gap-3">
+            <button phx-click="stay" class="btn btn-primary btn-sm">
+              Stay and submit
+            </button>
+            <button phx-click="leave_without_saving" class="btn btn-ghost btn-sm">
+              Leave without saving
+            </button>
+          </div>
+        </div>
+
+        <button
+          :if={not (@confirming_leave and unsaved != [])}
+          phx-click="done"
+          class="btn btn-ghost w-full"
+        >
           Done — back to order
         </button>
       </div>
