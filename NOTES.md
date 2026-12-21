@@ -480,7 +480,6 @@ the second round; details below)
 - Check new phones' photo sizes once a year (#33).
 - The `/vendor` link reloads the whole page (it crosses
   `live_session`s).
-- Unread badge rework: only when she asks.
 
 ## Details
 

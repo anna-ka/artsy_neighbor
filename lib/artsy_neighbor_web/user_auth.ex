@@ -195,10 +195,10 @@ defmodule ArtsyNeighborWeb.UserAuth do
       on user_token.
       Redirects to login page if there's no logged user.
 
-    * `:load_unread_badge` - Sets has_unread_messages from a DB query so the
-      nav badge shows correctly on page load. For all pages except
-      ConversationLive.Index, also subscribes to the user's inbox topic and
-      attaches a hook to keep the badge updated in real time.
+    * `:load_unread_badge` - Sets has_unread_messages (the header's red
+      dot) from a DB query on page load, subscribes to the user's inbox
+      topic and attaches a hook that keeps the dot up to date (see "The
+      header's red dot" below).
 
   ## Examples
 
@@ -307,62 +307,22 @@ defmodule ArtsyNeighborWeb.UserAuth do
     if is_nil(current_scope) || is_nil(current_scope.user) do
       {:cont, Phoenix.Component.assign(socket, :has_unread_messages, false)}
     else
-      user = current_scope.user
-      artist = current_scope.artist
-      # Query the DB once for the initial state — covers the page-load case.
-      has_unread = Conversations.has_unread_conversations?(user.id, artist && artist.id)
-      socket = Phoenix.Component.assign(socket, :has_unread_messages, has_unread)
+      # Ask the database once for the dot on page load.
+      socket = assign_has_unread_messages(socket)
 
-      # ConversationLive.Index manages its own subscription and real-time badge updates.
-      # For all other pages we set up the subscription and a handle_info hook here.
-      if socket.view == ArtsyNeighborWeb.ConversationLive.Index do
-        {:cont, socket}
-      else
-        socket =
-          if Phoenix.LiveView.connected?(socket) do
-            Conversations.subscribe_to_user_conversations(user.id)
-            socket
-          else
-            socket
-          end
-
-        socket =
-          Phoenix.LiveView.attach_hook(socket, :unread_badge, :handle_info, fn
-            # A new message arrived for this user — light up the badge.
-            # {:cont, socket} lets the message flow through to handle_info so Phoenix
-            # LiveView completes the cycle and pushes the diff to the client.
-            {:conversation_updated, event}, socket ->
-              open_conversation = Map.get(socket.assigns, :conversation)
-              already_viewing = open_conversation && open_conversation.id == event.conversation_id
-
-              if already_viewing do
-                role = socket.assigns.current_role
-                user_id = socket.assigns.current_scope.user.id
-                Conversations.mark_conversation_read(open_conversation, role, user_id)
-                {:cont, socket}
-              else
-                {:cont, Phoenix.Component.assign(socket, :has_unread_messages, true)}
-              end
-
-            # The user opened a conversation — re-check whether any unread remain.
-            {:marked_read, _conversation_id}, socket ->
-              user = socket.assigns.current_scope.user
-              artist = socket.assigns.current_scope.artist
-              has_unread = Conversations.has_unread_conversations?(user.id, artist && artist.id)
-              {:cont, Phoenix.Component.assign(socket, :has_unread_messages, has_unread)}
-
-            # A new conversation was created (vendor inbox update).
-            # Not relevant outside the Index page — pass through so the diff cycle completes.
-            {:new_conversation, _conversation}, socket ->
-              {:cont, socket}
-
-            # Any other message — pass through to the LiveView's own handle_info.
-            _other, socket ->
-              {:cont, socket}
-          end)
-
-        {:cont, socket}
+      # Then keep it up to date while the page is open: listen to the
+      # user's inbox topic, and handle its messages in a hook that runs
+      # before the page's own handle_info (unread_badge_hook/2).
+      if Phoenix.LiveView.connected?(socket) do
+        Conversations.subscribe_to_user_conversations(current_scope.user.id)
       end
+
+      socket =
+        Phoenix.LiveView.attach_hook(socket, :unread_badge, :handle_info, fn message, socket ->
+          unread_badge_hook(message, socket)
+        end)
+
+      {:cont, socket}
     end
   end
 
@@ -406,6 +366,79 @@ defmodule ArtsyNeighborWeb.UserAuth do
   # themselves, :inactive, still has its /vendor pages.)
   defp removed_artist?(%Scope{artist: %{status: :removed}}), do: true
   defp removed_artist?(_scope), do: false
+
+  # ── The header's red dot (:load_unread_badge) ───────────────────────
+  #
+  # The dot is @has_unread_messages. The database decides it
+  # (Conversations.has_unread_conversations?/2); the messages below only
+  # say when to change it or ask again.
+  #
+  # A handle_info hook answers {:cont, socket} to pass a message on to
+  # the page's own handle_info, or {:halt, socket} to stop it here. The
+  # page redraws either way. The inbox messages are halted, so pages
+  # don't need handle_info clauses for them, except on the inbox page
+  # (ConversationLive.Index), which uses them for its per-conversation
+  # dots. Every other message is passed on untouched.
+
+  # Someone else posted in one of the user's conversations.
+  defp unread_badge_hook({:conversation_updated, event}, socket) do
+    socket =
+      if viewing_conversation?(socket, event.conversation_id) do
+        # Seen at once: mark it read. That sends :marked_read, which
+        # checks the dot again below.
+        Conversations.mark_conversation_read(
+          socket.assigns.conversation,
+          socket.assigns.current_role,
+          socket.assigns.current_scope.user.id
+        )
+
+        socket
+      else
+        Phoenix.Component.assign(socket, :has_unread_messages, true)
+      end
+
+    halt_unless_inbox(socket)
+  end
+
+  # The user opened a conversation (perhaps in another tab): ask the
+  # database whether any unread remain.
+  defp unread_badge_hook({:marked_read, _conversation_id}, socket) do
+    socket
+    |> assign_has_unread_messages()
+    |> halt_unless_inbox()
+  end
+
+  # A buyer started a conversation with this vendor. Nothing for the
+  # dot (no message yet); the inbox page adds it to its list.
+  defp unread_badge_hook({:new_conversation, _conversation}, socket) do
+    halt_unless_inbox(socket)
+  end
+
+  defp unread_badge_hook(_other_message, socket) do
+    {:cont, socket}
+  end
+
+  defp assign_has_unread_messages(socket) do
+    scope = socket.assigns.current_scope
+    artist_id = if scope.artist, do: scope.artist.id, else: nil
+    has_unread = Conversations.has_unread_conversations?(scope.user.id, artist_id)
+    Phoenix.Component.assign(socket, :has_unread_messages, has_unread)
+  end
+
+  # Is this page the conversation the event belongs to?
+  defp viewing_conversation?(socket, conversation_id) do
+    socket.view == ArtsyNeighborWeb.ConversationLive.Show and
+      Map.has_key?(socket.assigns, :conversation) and
+      socket.assigns.conversation.id == conversation_id
+  end
+
+  defp halt_unless_inbox(socket) do
+    if socket.view == ArtsyNeighborWeb.ConversationLive.Index do
+      {:cont, socket}
+    else
+      {:halt, socket}
+    end
+  end
 
   defp mount_current_scope(socket, session) do
     Phoenix.Component.assign_new(socket, :current_scope, fn ->

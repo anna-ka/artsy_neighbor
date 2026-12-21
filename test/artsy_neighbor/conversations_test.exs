@@ -438,8 +438,55 @@ defmodule ArtsyNeighbor.ConversationsTest do
   end
 
   # ---------------------------------------------------------------------------
-  # list_unread_conversation_ids_for_buyer/1
+  # list_unread_conversation_ids/2 and list_unread_conversation_ids_for_buyer/1
   # ---------------------------------------------------------------------------
+
+  describe "list_unread_conversation_ids/2" do
+    test "returns the user's unread conversations in every role, and no read or archived ones" do
+      {buyer, artist} = setup_buyer_and_artist()
+      # The artist's own user is a buyer elsewhere too.
+      vendor_user_id = artist.user_id
+      other_artist = artist_fixture()
+
+      as_vendor =
+        insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      as_buyer =
+        insert_conversation(vendor_user_id, other_artist.id, %{
+          last_event_at: ~U[2026-04-10 12:00:00Z]
+        })
+
+      {:ok, platform_inbox} = Conversations.get_or_create_system_conversation(vendor_user_id)
+
+      platform_inbox =
+        platform_inbox
+        |> Ecto.Changeset.change(last_event_at: ~U[2026-04-10 12:00:00Z])
+        |> Repo.update!()
+
+      # Read as vendor: not listed.
+      read =
+        insert_conversation(user_fixture().id, artist.id, %{
+          last_event_at: ~U[2026-04-10 10:00:00Z],
+          vendor_last_read_at: ~U[2026-04-10 11:00:00Z]
+        })
+
+      # Unread but archived: not listed.
+      archived =
+        insert_conversation(user_fixture().id, artist.id, %{
+          last_event_at: ~U[2026-04-10 12:00:00Z],
+          status: :archived
+        })
+
+      ids = Conversations.list_unread_conversation_ids(vendor_user_id, artist.id)
+
+      assert Enum.sort(ids) == Enum.sort([as_vendor.id, as_buyer.id, platform_inbox.id])
+      refute read.id in ids
+      refute archived.id in ids
+      # Without the artist profile, only the buyer and platform-inbox ones.
+      assert Enum.sort(Conversations.list_unread_conversation_ids(vendor_user_id, nil)) ==
+               Enum.sort([as_buyer.id, platform_inbox.id])
+    end
+  end
 
   describe "list_unread_conversation_ids_for_buyer/1" do
     test "returns IDs of conversations with unread messages for the buyer" do

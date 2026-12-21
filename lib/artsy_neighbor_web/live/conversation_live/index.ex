@@ -3,10 +3,6 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
 
   alias ArtsyNeighborWeb.UnexpectedEvent
 
-  # This page handles the inbox badge messages itself (see handle_info
-  # below), so it doesn't need the shared fallbacks from ArtsyNeighborWeb.
-  @handles_badge_messages true
-
   # True in dev and test, false on the deployed site. Read once, while
   # compiling: a release has no Mix, so `Mix.env()` must never run inside
   # a function or a template, which run when the page is used.
@@ -24,32 +20,18 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
   def mount(_params, _session, socket) do
     user = socket.assigns.current_scope.user
     artist = socket.assigns.current_scope.artist
+    artist_id = if artist, do: artist.id, else: nil
 
-    if connected?(socket) do
-      Conversations.subscribe_to_user_conversations(user.id)
-    end
-
-    # Load unread conversation IDs from the DB so the dots survive page navigation.
-    buyer_unread = Conversations.list_unread_conversation_ids_for_buyer(user.id)
-
-    vendor_unread =
-      if artist do
-        Conversations.list_unread_conversation_ids_for_artist(artist.id)
-      else
-        []
-      end
-
-    system_unread = Conversations.list_unread_system_conversation_ids_for_user(user.id)
-
-    # Merge all three lists into a MapSet (no duplicates, fast membership checks).
-    all_unread = MapSet.new(buyer_unread ++ vendor_unread ++ system_unread)
+    # The header's red dot and the inbox topic's messages come from
+    # UserAuth's :load_unread_badge hook, which passes those messages
+    # on to this page (handle_info below) for the per-conversation dots.
+    unread_ids = Conversations.list_unread_conversation_ids(user.id, artist_id)
 
     socket =
       socket
-      # convs_with_new drives the per-conversation dots in the list.
-      |> assign(:convs_with_new, all_unread)
-      # has_unread_messages drives the nav badge in the layout.
-      |> assign(:has_unread_messages, not Enum.empty?(all_unread))
+      # convs_with_new drives the per-conversation dots in the list
+      # (a MapSet: no duplicates, fast membership checks).
+      |> assign(:convs_with_new, MapSet.new(unread_ids))
       # Populated in handle_params; initialised here to avoid assign errors on first render.
       |> assign(:system_conversations, [])
       # The dev-only delete button (see @dev_tools above).
@@ -103,21 +85,13 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
   def handle_info({:conversation_updated, event}, socket) do
     # A new message arrived — add this conversation to the unread set.
     updated_set = MapSet.put(socket.assigns.convs_with_new, event.conversation_id)
-
-    {:noreply,
-     socket
-     |> assign(:convs_with_new, updated_set)
-     |> assign(:has_unread_messages, true)}
+    {:noreply, assign(socket, :convs_with_new, updated_set)}
   end
 
   def handle_info({:marked_read, conversation_id}, socket) do
     # The user opened this conversation — remove it from the unread set.
     updated_set = MapSet.delete(socket.assigns.convs_with_new, conversation_id)
-
-    {:noreply,
-     socket
-     |> assign(:convs_with_new, updated_set)
-     |> assign(:has_unread_messages, not Enum.empty?(updated_set))}
+    {:noreply, assign(socket, :convs_with_new, updated_set)}
   end
 
   # The dev-only delete button's handler. In a :prod build it isn't
@@ -129,8 +103,8 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
     alias ArtsyNeighborWeb.Params
 
     # Takes the conversation out of the vendor's list and out of the
-    # unread set, so its dot, and the header's badge if it was the last
-    # unread one, go too. (Before the handler: Elixir wants all
+    # unread set, so its dot goes, and asks the database again for the
+    # header's dot (it may have been the last unread one). (Before the handler: Elixir wants all
     # handle_event clauses next to each other.)
     defp remove_conversation_from_page(socket, conversation_id) do
       conversations =
@@ -140,10 +114,14 @@ defmodule ArtsyNeighborWeb.ConversationLive.Index do
 
       convs_with_new = MapSet.delete(socket.assigns.convs_with_new, conversation_id)
 
+      scope = socket.assigns.current_scope
+      artist_id = if scope.artist, do: scope.artist.id, else: nil
+      has_unread = Conversations.has_unread_conversations?(scope.user.id, artist_id)
+
       socket
       |> assign(:conversations_as_vendor, conversations)
       |> assign(:convs_with_new, convs_with_new)
-      |> assign(:has_unread_messages, not Enum.empty?(convs_with_new))
+      |> assign(:has_unread_messages, has_unread)
     end
 
     def handle_event("hard_delete_conversation_dev", %{"id" => id}, socket) do

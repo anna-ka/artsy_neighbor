@@ -446,68 +446,123 @@ defmodule ArtsyNeighbor.Conversations do
         :user -> :buyer_last_read_at
       end
 
-    conversation
-    |> Ecto.Changeset.change([{field, now}])
-    |> Repo.update()
+    # An update by id, not through the page's copy of the conversation:
+    # that copy may be old, and if the conversation is gone meanwhile
+    # this updates nothing instead of crashing the page.
+    Repo.update_all(
+      from(c in Conversation, where: c.id == ^conversation.id),
+      set: [{field, now}]
+    )
 
-    # Tell the inbox LiveView to remove this conversation from the unread set.
+    # Tell the user's pages: the inbox removes this conversation's dot,
+    # the header badge checks again whether any unread remain.
     broadcast_to_user(user_id, {:marked_read, conversation.id})
 
     :ok
   end
 
-  @doc """
-  Returns a list of conversation IDs that have unread messages for the given buyer.
-  Unread = last_event_at is newer than buyer_last_read_at, or buyer never opened it (nil).
-  Scoped to status: :active — an archived thread shouldn't keep surfacing the unread dot.
-  """
-  def list_unread_conversation_ids_for_buyer(user_id) do
-    Conversation
-    |> where([c], c.buyer_id == ^user_id)
-    |> with_status(:active)
-    |> where(
+  # ── Unread ──────────────────────────────────────────────────────────
+  #
+  # A conversation is unread for one side when something happened in it
+  # (last_event_at is set) after that side last opened it, or that side
+  # never opened it (its read time is nil). Each side has its own read
+  # time: buyer_last_read_at and vendor_last_read_at; the platform inbox
+  # (a :system conversation, with one owner in user_id) reuses
+  # buyer_last_read_at.
+  #
+  # The conditions below are Ecto "dynamic" expressions: pieces of a
+  # where clause built separately and then combined with `or`
+  # (unread_for_user/2). Only :active conversations count: an archived
+  # thread shouldn't keep surfacing the dot.
+
+  defp unread_as_buyer(user_id) do
+    dynamic(
       [c],
-      not is_nil(c.last_event_at) and
+      c.buyer_id == ^user_id and not is_nil(c.last_event_at) and
         (is_nil(c.buyer_last_read_at) or c.last_event_at > c.buyer_last_read_at)
     )
-    |> select([c], c.id)
-    |> Repo.all()
   end
 
-  @doc """
-  Returns a list of conversation IDs that have unread messages for the given artist (vendor).
-  Unread = last_event_at is newer than vendor_last_read_at, or vendor never opened it (nil).
-  Scoped to status: :active — an archived thread shouldn't keep surfacing the unread dot.
-  """
-  def list_unread_conversation_ids_for_artist(artist_id) do
-    Conversation
-    |> where([c], c.artist_id == ^artist_id)
-    |> with_status(:active)
-    |> where(
+  # Someone without an artist profile is never unread as a vendor.
+  defp unread_as_vendor(nil), do: dynamic([c], false)
+
+  defp unread_as_vendor(artist_id) do
+    dynamic(
       [c],
-      not is_nil(c.last_event_at) and
+      c.artist_id == ^artist_id and not is_nil(c.last_event_at) and
         (is_nil(c.vendor_last_read_at) or c.last_event_at > c.vendor_last_read_at)
     )
+  end
+
+  defp unread_in_platform_inbox(user_id) do
+    dynamic(
+      [c],
+      c.user_id == ^user_id and c.conversation_type == :system and
+        not is_nil(c.last_event_at) and
+        (is_nil(c.buyer_last_read_at) or c.last_event_at > c.buyer_last_read_at)
+    )
+  end
+
+  # Unread for this user in any role: as buyer, as vendor (artist_id is
+  # nil if they have no artist profile) or in their platform inbox.
+  defp unread_for_user(user_id, artist_id) do
+    dynamic(
+      [c],
+      ^unread_as_buyer(user_id) or ^unread_as_vendor(artist_id) or
+        ^unread_in_platform_inbox(user_id)
+    )
+  end
+
+  # The ids of the :active conversations that meet the condition.
+  defp active_conversation_ids_where(condition) do
+    Conversation
+    |> with_status(:active)
+    |> where(^condition)
     |> select([c], c.id)
     |> Repo.all()
   end
 
   @doc """
-  Returns conversation IDs of unread system conversations for this user.
-  System conversations use buyer_last_read_at as the single read-timestamp.
-  Scoped to status: :active, same as the buyer/artist variants above.
+  Returns true if the user has any unread conversation: as buyer, as
+  vendor (artist_id is nil if they have no artist profile) or in their
+  platform inbox. One query; the header's red dot (UserAuth's
+  :load_unread_badge) asks it on every page.
+  """
+  def has_unread_conversations?(user_id, artist_id) do
+    Conversation
+    |> with_status(:active)
+    |> where(^unread_for_user(user_id, artist_id))
+    |> Repo.exists?()
+  end
+
+  @doc """
+  Returns the ids of all the user's unread conversations, in every role
+  (see has_unread_conversations?/2). The inbox page's dots.
+  """
+  def list_unread_conversation_ids(user_id, artist_id) do
+    active_conversation_ids_where(unread_for_user(user_id, artist_id))
+  end
+
+  @doc """
+  Returns the ids of the conversations unread for this user as buyer.
+  """
+  def list_unread_conversation_ids_for_buyer(user_id) do
+    active_conversation_ids_where(unread_as_buyer(user_id))
+  end
+
+  @doc """
+  Returns the ids of the conversations unread for this artist (vendor).
+  """
+  def list_unread_conversation_ids_for_artist(artist_id) do
+    active_conversation_ids_where(unread_as_vendor(artist_id))
+  end
+
+  @doc """
+  Returns the ids of the user's unread system conversations (the
+  platform inbox).
   """
   def list_unread_system_conversation_ids_for_user(user_id) do
-    Conversation
-    |> where([c], c.user_id == ^user_id and c.conversation_type == :system)
-    |> with_status(:active)
-    |> where(
-      [c],
-      not is_nil(c.last_event_at) and
-        (is_nil(c.buyer_last_read_at) or c.last_event_at > c.buyer_last_read_at)
-    )
-    |> select([c], c.id)
-    |> Repo.all()
+    active_conversation_ids_where(unread_in_platform_inbox(user_id))
   end
 
   @doc """
@@ -551,53 +606,6 @@ defmodule ArtsyNeighbor.Conversations do
   """
   def post_system_message(%Conversation{conversation_type: :system} = conversation, body) do
     create_message_event(conversation, nil, :system, body)
-  end
-
-  @doc """
-  Returns true if the user has any unread conversations, false otherwise.
-  Checks both their buyer conversations and (if they are a vendor) their artist conversations.
-  artist_id should be nil if the user has no artist profile.
-  Each check is scoped to status: :active, same as the list_unread_*/1 functions above.
-  """
-  def has_unread_conversations?(user_id, artist_id) do
-    buyer_has_unread =
-      Conversation
-      |> where([c], c.buyer_id == ^user_id)
-      |> with_status(:active)
-      |> where(
-        [c],
-        not is_nil(c.last_event_at) and
-          (is_nil(c.buyer_last_read_at) or c.last_event_at > c.buyer_last_read_at)
-      )
-      |> Repo.exists?()
-
-    vendor_has_unread =
-      if artist_id do
-        Conversation
-        |> where([c], c.artist_id == ^artist_id)
-        |> with_status(:active)
-        |> where(
-          [c],
-          not is_nil(c.last_event_at) and
-            (is_nil(c.vendor_last_read_at) or c.last_event_at > c.vendor_last_read_at)
-        )
-        |> Repo.exists?()
-      else
-        false
-      end
-
-    system_has_unread =
-      Conversation
-      |> where([c], c.user_id == ^user_id and c.conversation_type == :system)
-      |> with_status(:active)
-      |> where(
-        [c],
-        not is_nil(c.last_event_at) and
-          (is_nil(c.buyer_last_read_at) or c.last_event_at > c.buyer_last_read_at)
-      )
-      |> Repo.exists?()
-
-    buyer_has_unread or vendor_has_unread or system_has_unread
   end
 
   def preload_participants(conversation) do
