@@ -90,8 +90,6 @@ which she wants to try as soon as possible)
   Remove or keep the log line once settled. Same day, after deploying
   it: not reproduced (she logged in and out on the iPhone several
   times). Kept open, with the log line, in case it comes back.
-- **Sending a message marks one's own conversation unread** (audit
-  C-11; unread-badge code, so only with her OK).
 
 **3. Header and phone layout** (they change every page, so they come
 before the page-by-page work)

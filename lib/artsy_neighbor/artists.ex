@@ -428,6 +428,10 @@ defmodule ArtsyNeighbor.Artists do
   # The one exception is a change to an existing order, which locks the
   # order first and reads the artist without a lock (see
   # refuse_removed_vendor/4 in Orders).
+  # A conversation's row always comes LAST: saving a message or an
+  # order event locks it to record the new time
+  # (Conversations.record_new_event/2), and nothing locks anything else
+  # after it.
 
   @doc """
   True if the artist's profile is :removed. Reads the status with a

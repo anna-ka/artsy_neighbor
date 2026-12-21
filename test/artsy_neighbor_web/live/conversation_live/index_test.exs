@@ -62,7 +62,9 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
   describe "rendering - buyer view" do
     test "buyer sees their conversations in the 'Buying' section", %{conn: conn} do
       {buyer, artist} = setup_buyer_and_artist()
-      _conv = insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      _conv =
+        insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       {:ok, _lv, html} =
         conn
@@ -89,7 +91,9 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
   describe "rendering - vendor view" do
     test "artist/vendor user sees their conversations in the 'Selling' section", %{conn: conn} do
       {buyer, artist} = setup_buyer_and_artist()
-      _conv = insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      _conv =
+        insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       vendor_user = Repo.get!(ArtsyNeighbor.Accounts.User, artist.user_id)
 
@@ -107,7 +111,9 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
     # tests run in :test, so it must be there and work.
     test "the dev-only delete button removes a customer conversation", %{conn: conn} do
       {buyer, artist} = setup_buyer_and_artist()
-      conv = insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      conv =
+        insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       vendor_user = Repo.get!(ArtsyNeighbor.Accounts.User, artist.user_id)
 
@@ -148,7 +154,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
     end
 
     test "someone else's conversation id is refused and nothing is deleted", %{conn: conn} do
-      %{lv: lv} = vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+      %{lv: lv} = vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       other_buyer = user_fixture()
       other_conv = insert_conversation(other_buyer.id, artist_fixture().id, %{})
@@ -161,7 +167,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
 
     test "a conversation already deleted elsewhere just leaves the list", %{conn: conn} do
       %{lv: lv, conv: conv, artist: artist} =
-        vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+        vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       # Deleted in "another tab"; this page still shows its button.
       {:ok, _} =
@@ -173,7 +179,8 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
     end
 
     test "an id that isn't a number does nothing", %{conn: conn} do
-      %{lv: lv, conv: conv} = vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+      %{lv: lv, conv: conv} =
+        vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       render_click(lv, "hard_delete_conversation_dev", %{"id" => "abc"})
 
@@ -184,7 +191,8 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
     test "deleting the last unread conversation clears its dot and the header badge",
          %{conn: conn} do
       # last_event_at set and vendor_last_read_at nil: unread for the vendor.
-      %{lv: lv, conv: conv} = vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+      %{lv: lv, conv: conv} =
+        vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       assert has_element?(lv, ".badge-error")
       assert has_element?(lv, ".header-dot-unread")
@@ -197,7 +205,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
 
     test "a conversation with an order is kept, with a message", %{conn: conn} do
       %{lv: lv, conv: conv, artist: artist, buyer: buyer} =
-        vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+        vendor_inbox(conn, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       # order_fixture finds the same buyer–artist conversation.
       _order =
@@ -233,7 +241,8 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
     test "unread conversations show the red dot (badge-error span)", %{conn: conn} do
       {buyer, artist} = setup_buyer_and_artist()
       # last_event_at set but buyer_last_read_at nil → unread for buyer.
-      _conv = insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+      _conv =
+        insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       {:ok, _lv, html} =
         conn
@@ -248,8 +257,8 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
       # buyer_last_read_at is after last_event_at → fully read.
       _conv =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 10:00:00Z],
-          buyer_last_read_at: ~U[2026-04-10 11:00:00Z]
+          last_event_at: ~U[2026-04-10 10:00:00.000000Z],
+          buyer_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
         })
 
       {:ok, _lv, html} =
@@ -320,8 +329,8 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
       # Insert a read conversation for the vendor so the dot is initially absent.
       conv =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 10:00:00Z],
-          vendor_last_read_at: ~U[2026-04-10 11:00:00Z]
+          last_event_at: ~U[2026-04-10 10:00:00.000000Z],
+          vendor_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
         })
 
       {:ok, lv, html} =
@@ -362,7 +371,7 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
       # An unread conversation for the buyer.
       conv =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
           # buyer_last_read_at nil → unread
         })
 
@@ -390,12 +399,12 @@ defmodule ArtsyNeighborWeb.ConversationLive.IndexTest do
       # Two unread conversations.
       conv1 =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       _conv2 =
         insert_conversation(buyer.id, other_artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       {:ok, lv, html} =

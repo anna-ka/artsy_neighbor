@@ -88,33 +88,22 @@ defmodule ArtsyNeighbor.Orders do
   defp actor_label(:vendor), do: "Vendor"
   defp actor_label(:admin), do: ArtsyNeighbor.platform_name()
 
-  # Tells everyone about an order event that has just been saved: the
-  # open conversation pages and the inboxes (through
-  # Conversations.broadcast_order_event/2).
-  #
-  # An admin's change (actor_type :system) also moves the conversation's
-  # last_event_at forward first, so buyer and vendor both see the unread
-  # dot even if they weren't on the site at that moment. Buyer and vendor
-  # changes don't do that yet: it would also mark the conversation unread
-  # for the person who made the change (audit finding C-11, NOTES.md).
+  # Tells the open conversation pages and the inboxes about an order
+  # event once its transaction has committed
+  # (Conversations.broadcast_order_event/2). The conversation was already
+  # marked unread for the other side in that transaction
+  # (insert_order_event/2, create_order/4), so they see the dot after a
+  # reload too; for both after an admin's change (actor_type :system).
   defp announce_order_event(%ConversationEvent{} = event) do
-    if event.actor_type == :system do
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-      Repo.update_all(
-        from(c in Conversation, where: c.id == ^event.conversation_id),
-        set: [last_event_at: now]
-      )
-    end
-
     Conversations.broadcast_order_event(event.conversation_id, event)
   end
 
   @doc """
   The buyer starts an order in their conversation with an artist.
   items is a list of %{product: product, quantity: integer}.
-  Atomically inserts the order, order items, a system ConversationEvent,
-  and stamps conversation.last_event_at.
+  Atomically inserts the order, order items and a system ConversationEvent,
+  and marks the conversation unread for the artist
+  (Conversations.record_new_event/2).
 
   Only the conversation's buyer can do this. Returns
   - {:error, :unauthorized} for anyone else,
@@ -314,15 +303,11 @@ defmodule ArtsyNeighbor.Orders do
       })
       |> Repo.insert()
     end)
-    |> Multi.run(:stamp_conversation, fn _repo, _changes ->
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-      Repo.update_all(
-        from(c in Conversation, where: c.id == ^conversation.id),
-        set: [last_event_at: now]
-      )
-
-      {:ok, :stamped}
+    |> Multi.run(:unread_for_artist, fn _repo, _changes ->
+      # Last in the transaction, as the lock order asks (the
+      # conversation's row is locked after the artist's).
+      :ok = Conversations.record_new_event(conversation.id, :buyer)
+      {:ok, :recorded}
     end)
     |> Repo.transaction()
     |> case do
@@ -460,9 +445,17 @@ defmodule ArtsyNeighbor.Orders do
     event_attrs =
       Map.merge(%{conversation_id: order.conversation_id, order_id: order.id}, attrs)
 
-    %ConversationEvent{event_type: :status_change}
-    |> ConversationEvent.status_change_changeset(event_attrs)
-    |> Repo.insert()
+    saved =
+      %ConversationEvent{event_type: :status_change}
+      |> ConversationEvent.status_change_changeset(event_attrs)
+      |> Repo.insert()
+
+    # In the same transaction: the conversation is now unread for the
+    # other side (Conversations.record_new_event/2).
+    with {:ok, event} <- saved do
+      Conversations.record_new_event(order.conversation_id, event.actor_type)
+      {:ok, event}
+    end
   end
 
   @doc """

@@ -367,16 +367,25 @@ defmodule ArtsyNeighbor.Conversations do
     end)
   end
 
-  # The saving part of create_message_event/4.
+  # The saving part of create_message_event/4: the message, and in the
+  # same transaction the conversation's new time (record_new_event/2).
   defp save_message_event(conversation, actor_id, actor_type, body) do
-    %ConversationEvent{event_type: :message}
-    |> ConversationEvent.message_changeset(%{
-      conversation_id: conversation.id,
-      actor_id: actor_id,
-      actor_type: actor_type,
-      body: body
-    })
-    |> Repo.insert()
+    Repo.transact(fn ->
+      saved =
+        %ConversationEvent{event_type: :message}
+        |> ConversationEvent.message_changeset(%{
+          conversation_id: conversation.id,
+          actor_id: actor_id,
+          actor_type: actor_type,
+          body: body
+        })
+        |> Repo.insert()
+
+      with {:ok, event} <- saved do
+        record_new_event(conversation.id, actor_type)
+        {:ok, event}
+      end
+    end)
   end
 
   # The telling part of create_message_event/4, once the message is
@@ -384,14 +393,6 @@ defmodule ArtsyNeighbor.Conversations do
   defp announce_saved_message(saved, conversation, actor_type) do
     case saved do
       {:ok, conv_event} ->
-        # Stamp last_event_at on the conversation so unread queries work.
-        now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-        Repo.update_all(
-          from(c in Conversation, where: c.id == ^conversation.id),
-          set: [last_event_at: now]
-        )
-
         # Notify the conversation thread (for the live chat view).
         broadcast_to_conversation(conversation.id, {:new_message, conv_event})
 
@@ -427,6 +428,82 @@ defmodule ArtsyNeighbor.Conversations do
   end
 
   @doc """
+  Records that something new happened in the conversation (a message or
+  an order event), so it shows as unread: moves `last_event_at` to now.
+
+  Call it inside the transaction that saves the event, after the save
+  (save_message_event/4, Orders' insert_order_event/2 and create_order/4):
+  the event and the new time then become visible together.
+
+  The person who acted (actor_type :buyer or :vendor) has of course seen
+  their own event, so their read time moves to now too (audit C-11),
+  but only if they had read everything before it. A vendor can confirm
+  an order from the Sales page without opening the conversation: an
+  unseen message from the buyer there must stay unread for them.
+
+  For :system (the platform: admin changes, platform messages) only
+  `last_event_at` moves: it is new for everyone.
+
+  One event at a time: it locks the conversation's row, so of two events
+  saved at the same moment the second one waits until the first has
+  committed and then sees its time. The lock is FOR NO KEY UPDATE, not
+  FOR UPDATE: saving an event already takes a light lock on its
+  conversation (the foreign key), and FOR UPDATE would wait for that
+  lock in the other transaction, and that one for ours: a deadlock.
+  The conversation is always the last row locked (after the artist's
+  and the order's), as the lock order in artists.ex asks.
+  """
+  def record_new_event(conversation_id, actor_type) do
+    Repo.transact(fn ->
+      conversation =
+        Conversation
+        |> where([c], c.id == ^conversation_id)
+        |> lock("FOR NO KEY UPDATE")
+        |> Repo.one()
+
+      if conversation do
+        # Read after the lock: later than any event already recorded.
+        now = DateTime.utc_now()
+
+        changes =
+          case actor_type do
+            :buyer ->
+              own_read_time_change(:buyer_last_read_at, conversation, now)
+
+            :vendor ->
+              own_read_time_change(:vendor_last_read_at, conversation, now)
+
+            :system ->
+              []
+          end
+
+        Repo.update_all(
+          from(c in Conversation, where: c.id == ^conversation_id),
+          set: [{:last_event_at, now} | changes]
+        )
+      end
+
+      {:ok, :recorded}
+    end)
+
+    :ok
+  end
+
+  # The actor's read time moves to `now` if they had read everything:
+  # nothing happened before (last_event_at nil), or they read at or
+  # after the last event. A read time that is nil (never opened) stays.
+  defp own_read_time_change(read_time_field, conversation, now) do
+    last_event_at = conversation.last_event_at
+    read_at = Map.fetch!(conversation, read_time_field)
+
+    had_read_everything =
+      is_nil(last_event_at) or
+        (not is_nil(read_at) and DateTime.compare(read_at, last_event_at) != :lt)
+
+    if had_read_everything, do: [{read_time_field, now}], else: []
+  end
+
+  @doc """
   Marks a conversation as read for the given role (:buyer, :vendor, or :user),
   then broadcasts {:marked_read, conversation_id} to the user's inbox topic
   so the unread dot disappears in real time.
@@ -435,7 +512,7 @@ defmodule ArtsyNeighbor.Conversations do
   which is repurposed as the single-user read timestamp for that type.
   """
   def mark_conversation_read(conversation, role, user_id) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    now = DateTime.utc_now()
 
     # :user is the role for system conversations; reuses buyer_last_read_at
     # since there is no vendor side in that context.

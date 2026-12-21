@@ -38,8 +38,8 @@ defmodule ArtsyNeighborWeb.UnreadBadgeTest do
   # Read for the buyer: the last event came before their read time.
   defp read_conversation(buyer, artist) do
     insert_conversation(buyer.id, artist.id, %{
-      last_event_at: ~U[2026-04-10 10:00:00Z],
-      buyer_last_read_at: ~U[2026-04-10 11:00:00Z]
+      last_event_at: ~U[2026-04-10 10:00:00.000000Z],
+      buyer_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
     })
   end
 
@@ -96,7 +96,7 @@ defmodule ArtsyNeighborWeb.UnreadBadgeTest do
        %{conn: conn, buyer: buyer, artist: artist} do
     # Unread for the buyer: never opened.
     conversation =
-      insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 10:00:00Z]})
+      insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 10:00:00.000000Z]})
 
     {:ok, lv, _html} = conn |> log_in_user(buyer) |> live(~p"/")
     assert has_element?(lv, ".header-dot-unread")
@@ -109,10 +109,11 @@ defmodule ArtsyNeighborWeb.UnreadBadgeTest do
 
   test ":marked_read keeps the dot while another conversation is still unread",
        %{conn: conn, buyer: buyer, artist: artist} do
-    opened = insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 10:00:00Z]})
+    opened =
+      insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 10:00:00.000000Z]})
 
     insert_conversation(buyer.id, artist_fixture().id, %{
-      last_event_at: ~U[2026-04-10 10:00:00Z]
+      last_event_at: ~U[2026-04-10 10:00:00.000000Z]
     })
 
     {:ok, lv, _html} = conn |> log_in_user(buyer) |> live(~p"/")

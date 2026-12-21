@@ -1099,6 +1099,100 @@ defmodule ArtsyNeighbor.OrdersTest do
     }
   end
 
+  # Every order event marks the conversation unread for the other side
+  # (so they see the dot after a reload, not only while on the site),
+  # never for the person who made the change (audit C-11). Times are set
+  # hours back so that "now", to the second, is clearly later.
+  describe "order events and unread" do
+    # Both sides had read everything, two hours ago.
+    defp all_read_two_hours_ago(conversation) do
+      two_hours_ago = DateTime.utc_now() |> DateTime.add(-7200)
+
+      Repo.update_all(
+        from(c in Conversations.Conversation, where: c.id == ^conversation.id),
+        set: [
+          last_event_at: two_hours_ago,
+          buyer_last_read_at: two_hours_ago,
+          vendor_last_read_at: two_hours_ago
+        ]
+      )
+    end
+
+    defp unread_for_buyer?(order) do
+      order.conversation_id in Conversations.list_unread_conversation_ids_for_buyer(
+        order.buyer_id
+      )
+    end
+
+    defp unread_for_vendor?(order) do
+      order.conversation_id in Conversations.list_unread_conversation_ids_for_artist(
+        order.artist_id
+      )
+    end
+
+    test "the buyer's purchase request is unread for the vendor, not for the buyer" do
+      %{order: order} = new_order()
+
+      refute unread_for_buyer?(order)
+      assert unread_for_vendor?(order)
+    end
+
+    test "the vendor's confirmation is unread for the buyer, not for the vendor" do
+      %{order: order, conversation: conversation} = new_order()
+      all_read_two_hours_ago(conversation)
+
+      confirm!(order)
+
+      assert unread_for_buyer?(order)
+      refute unread_for_vendor?(order)
+    end
+
+    test "the buyer's cancellation is unread for the vendor, not for the buyer" do
+      %{order: order, conversation: conversation} = new_order()
+      all_read_two_hours_ago(conversation)
+
+      {:ok, _cancelled} = Orders.cancel_order(scope_for(order, :buyer), order)
+
+      refute unread_for_buyer?(order)
+      assert unread_for_vendor?(order)
+    end
+
+    # The times are kept to the microsecond: in whole seconds, a message
+    # in the same second as the vendor's own action counted as read for
+    # the vendor (code review of the C-11 fix).
+    test "a buyer's message straight after the vendor's confirmation is unread for the vendor" do
+      %{order: order, conversation: conversation} = new_order()
+      all_read_two_hours_ago(conversation)
+
+      confirm!(order)
+
+      conversation = Repo.preload(conversation, :artist)
+
+      {:ok, _} =
+        Conversations.create_message_event(conversation, order.buyer_id, :buyer, "Thanks!")
+
+      assert unread_for_vendor?(order)
+    end
+
+    # A vendor can confirm from the Sales page without opening the
+    # conversation: a buyer's message waiting there must stay unread.
+    test "a message the vendor hasn't seen stays unread when they confirm" do
+      %{order: order, conversation: conversation} = new_order()
+      all_read_two_hours_ago(conversation)
+
+      one_hour_ago = DateTime.utc_now() |> DateTime.add(-3600)
+
+      Repo.update_all(
+        from(c in Conversations.Conversation, where: c.id == ^conversation.id),
+        set: [last_event_at: one_hour_ago, buyer_last_read_at: one_hour_ago]
+      )
+
+      confirm!(order)
+
+      assert unread_for_vendor?(order)
+    end
+  end
+
   # Audit C-4: values the database can't hold used to crash the save.
   describe "limits" do
     test "an order can hold at most 99 of one work" do
@@ -1260,7 +1354,7 @@ defmodule ArtsyNeighbor.OrdersTest do
       vendor_user_id = Repo.get!(Artist, order.artist_id).user_id
 
       # As if the conversation had last changed an hour ago.
-      an_hour_ago = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.truncate(:second)
+      an_hour_ago = DateTime.utc_now() |> DateTime.add(-3600)
 
       Repo.update_all(
         from(c in Conversations.Conversation, where: c.id == ^conversation.id),

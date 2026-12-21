@@ -9,14 +9,17 @@ defmodule ArtsyNeighbor.Conversations.Conversation do
     field :conversation_type, Ecto.Enum, values: [:order, :system], default: :order
 
     # When the last message or system event was posted — used to detect unread.
-    field :last_event_at, :utc_datetime
+    # These three times are kept to the microsecond: an event in the same
+    # second as someone's own action must still count as unread for them
+    # (Conversations.record_new_event/2).
+    field :last_event_at, :utc_datetime_usec
 
     # When each party last opened this conversation.
     # nil = never opened = always treated as unread.
     # For :system conversations, buyer_last_read_at doubles as the user's
     # read timestamp (there is no vendor side).
-    field :buyer_last_read_at, :utc_datetime
-    field :vendor_last_read_at, :utc_datetime
+    field :buyer_last_read_at, :utc_datetime_usec
+    field :vendor_last_read_at, :utc_datetime_usec
 
     # :active = visible to its participants. :archived = hidden/muted by an
     # admin (e.g. a spam or abusive thread) without destroying message

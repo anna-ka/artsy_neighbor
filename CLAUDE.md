@@ -334,7 +334,9 @@ NOTES.md:
   `Products`, `Conversations`, `Reviews` and `create_order/4` lock it
   for share (`Artists.removed_with_share_lock?/1` for "is it removed?").
   Only a change to an existing order locks the order first and reads the
-  artist without a lock. See "Removed profiles" in `artists.ex`.
+  artist without a lock. A conversation's row is always locked last
+  (`Conversations.record_new_event/2`, when a message or order event
+  is saved). See "Removed profiles" in `artists.ex`.
 - The vendor-facing writes in `Artists` (`update_artist`,
   `save_onboarding_progress`, photo swap/delete, pick-up defaults) refuse
   a `:removed` profile, for admins too ("Removed profiles" in

@@ -29,6 +29,15 @@ defmodule ArtsyNeighbor.ConversationsTest do
     |> Repo.insert!()
   end
 
+  # Sets timestamps on the conversation row directly.
+  defp set_times(conversation, times) do
+    Repo.update_all(from(c in Conversation, where: c.id == ^conversation.id), set: times)
+  end
+
+  defp hours_ago(hours) do
+    DateTime.utc_now() |> DateTime.add(-hours * 3600)
+  end
+
   # ---------------------------------------------------------------------------
   # find_or_create_conversation/2
   # ---------------------------------------------------------------------------
@@ -219,6 +228,87 @@ defmodule ArtsyNeighbor.ConversationsTest do
   end
 
   # ---------------------------------------------------------------------------
+  # create_message_event/4 and unread (audit C-11)
+  # ---------------------------------------------------------------------------
+
+  # Sending a message used to mark the conversation unread for the
+  # sender too. Times are an hour or two back, so that "now"
+  # (to the second) is clearly later.
+  describe "create_message_event/4 and unread" do
+    setup do
+      {buyer, artist} = setup_buyer_and_artist()
+      conv = insert_conversation(buyer.id, artist.id) |> Repo.preload(:artist)
+      %{buyer: buyer, artist: artist, conv: conv}
+    end
+
+    test "a message is unread for the recipient, not for the sender",
+         %{buyer: buyer, artist: artist, conv: conv} do
+      # Both had read everything.
+      set_times(conv,
+        last_event_at: hours_ago(2),
+        buyer_last_read_at: hours_ago(2),
+        vendor_last_read_at: hours_ago(2)
+      )
+
+      {:ok, _event} = Conversations.create_message_event(conv, buyer.id, :buyer, "Hi")
+
+      refute conv.id in Conversations.list_unread_conversation_ids_for_buyer(buyer.id)
+      assert conv.id in Conversations.list_unread_conversation_ids_for_artist(artist.id)
+    end
+
+    test "the vendor's message is unread for the buyer, not for the vendor",
+         %{buyer: buyer, artist: artist, conv: conv} do
+      set_times(conv,
+        last_event_at: hours_ago(2),
+        buyer_last_read_at: hours_ago(2),
+        vendor_last_read_at: hours_ago(2)
+      )
+
+      {:ok, _event} = Conversations.create_message_event(conv, artist.user_id, :vendor, "Hi")
+
+      assert conv.id in Conversations.list_unread_conversation_ids_for_buyer(buyer.id)
+      refute conv.id in Conversations.list_unread_conversation_ids_for_artist(artist.id)
+    end
+
+    test "the first message of a conversation is not unread for its sender",
+         %{buyer: buyer, conv: conv} do
+      {:ok, _event} = Conversations.create_message_event(conv, buyer.id, :buyer, "Hi")
+
+      refute conv.id in Conversations.list_unread_conversation_ids_for_buyer(buyer.id)
+    end
+
+    test "a message the sender hadn't seen yet stays unread for them",
+         %{buyer: buyer, conv: conv} do
+      # The vendor wrote an hour ago; the buyer last looked two hours ago.
+      set_times(conv, last_event_at: hours_ago(1), buyer_last_read_at: hours_ago(2))
+
+      {:ok, _event} = Conversations.create_message_event(conv, buyer.id, :buyer, "Hi")
+
+      assert conv.id in Conversations.list_unread_conversation_ids_for_buyer(buyer.id)
+    end
+
+    test "a buyer who never opened the conversation keeps it unread",
+         %{buyer: buyer, conv: conv} do
+      # Something happened, and buyer_last_read_at is nil.
+      set_times(conv, last_event_at: hours_ago(1))
+
+      {:ok, _event} = Conversations.create_message_event(conv, buyer.id, :buyer, "Hi")
+
+      assert conv.id in Conversations.list_unread_conversation_ids_for_buyer(buyer.id)
+    end
+
+    test "a platform message is unread for its owner" do
+      user = user_fixture()
+      {:ok, inbox} = Conversations.get_or_create_system_conversation(user.id)
+      set_times(inbox, last_event_at: hours_ago(2), buyer_last_read_at: hours_ago(2))
+
+      {:ok, _event} = Conversations.post_system_message(inbox, "Welcome")
+
+      assert inbox.id in Conversations.list_unread_system_conversation_ids_for_user(user.id)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # list_events_page/3
   # ---------------------------------------------------------------------------
 
@@ -319,7 +409,10 @@ defmodule ArtsyNeighbor.ConversationsTest do
   describe "mark_conversation_read/3" do
     setup do
       {buyer, artist} = setup_buyer_and_artist()
-      conv = insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+
+      conv =
+        insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
+
       %{buyer: buyer, artist: artist, conv: conv}
     end
 
@@ -373,8 +466,8 @@ defmodule ArtsyNeighbor.ConversationsTest do
       {buyer, artist} = setup_buyer_and_artist()
       # last_event_at is older than buyer_last_read_at — already read.
       insert_conversation(buyer.id, artist.id, %{
-        last_event_at: ~U[2026-04-10 10:00:00Z],
-        buyer_last_read_at: ~U[2026-04-10 11:00:00Z]
+        last_event_at: ~U[2026-04-10 10:00:00.000000Z],
+        buyer_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
       })
 
       refute Conversations.has_unread_conversations?(buyer.id, nil)
@@ -384,8 +477,8 @@ defmodule ArtsyNeighbor.ConversationsTest do
       {buyer, artist} = setup_buyer_and_artist()
 
       insert_conversation(buyer.id, artist.id, %{
-        last_event_at: ~U[2026-04-10 12:00:00Z],
-        buyer_last_read_at: ~U[2026-04-10 11:00:00Z]
+        last_event_at: ~U[2026-04-10 12:00:00.000000Z],
+        buyer_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
       })
 
       assert Conversations.has_unread_conversations?(buyer.id, nil)
@@ -395,7 +488,7 @@ defmodule ArtsyNeighbor.ConversationsTest do
       {buyer, artist} = setup_buyer_and_artist()
 
       insert_conversation(buyer.id, artist.id, %{
-        last_event_at: ~U[2026-04-10 12:00:00Z]
+        last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         # buyer_last_read_at left as nil
       })
 
@@ -406,8 +499,8 @@ defmodule ArtsyNeighbor.ConversationsTest do
       {buyer, artist} = setup_buyer_and_artist()
 
       insert_conversation(buyer.id, artist.id, %{
-        last_event_at: ~U[2026-04-10 12:00:00Z],
-        vendor_last_read_at: ~U[2026-04-10 11:00:00Z]
+        last_event_at: ~U[2026-04-10 12:00:00.000000Z],
+        vendor_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
       })
 
       # artist_id must be provided for vendor-side unread check.
@@ -418,10 +511,10 @@ defmodule ArtsyNeighbor.ConversationsTest do
       {buyer, artist} = setup_buyer_and_artist()
 
       insert_conversation(buyer.id, artist.id, %{
-        last_event_at: ~U[2026-04-10 12:00:00Z],
-        vendor_last_read_at: ~U[2026-04-10 11:00:00Z],
+        last_event_at: ~U[2026-04-10 12:00:00.000000Z],
+        vendor_last_read_at: ~U[2026-04-10 11:00:00.000000Z],
         # buyer side is already read
-        buyer_last_read_at: ~U[2026-04-10 13:00:00Z]
+        buyer_last_read_at: ~U[2026-04-10 13:00:00.000000Z]
       })
 
       # No artist_id passed — buyer side is read, vendor side is skipped.
@@ -449,31 +542,31 @@ defmodule ArtsyNeighbor.ConversationsTest do
       other_artist = artist_fixture()
 
       as_vendor =
-        insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00Z]})
+        insert_conversation(buyer.id, artist.id, %{last_event_at: ~U[2026-04-10 12:00:00.000000Z]})
 
       as_buyer =
         insert_conversation(vendor_user_id, other_artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       {:ok, platform_inbox} = Conversations.get_or_create_system_conversation(vendor_user_id)
 
       platform_inbox =
         platform_inbox
-        |> Ecto.Changeset.change(last_event_at: ~U[2026-04-10 12:00:00Z])
+        |> Ecto.Changeset.change(last_event_at: ~U[2026-04-10 12:00:00.000000Z])
         |> Repo.update!()
 
       # Read as vendor: not listed.
       read =
         insert_conversation(user_fixture().id, artist.id, %{
-          last_event_at: ~U[2026-04-10 10:00:00Z],
-          vendor_last_read_at: ~U[2026-04-10 11:00:00Z]
+          last_event_at: ~U[2026-04-10 10:00:00.000000Z],
+          vendor_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
         })
 
       # Unread but archived: not listed.
       archived =
         insert_conversation(user_fixture().id, artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z],
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z],
           status: :archived
         })
 
@@ -494,7 +587,7 @@ defmodule ArtsyNeighbor.ConversationsTest do
 
       unread =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
           # buyer_last_read_at nil — never opened
         })
 
@@ -507,8 +600,8 @@ defmodule ArtsyNeighbor.ConversationsTest do
 
       read =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 10:00:00Z],
-          buyer_last_read_at: ~U[2026-04-10 11:00:00Z]
+          last_event_at: ~U[2026-04-10 10:00:00.000000Z],
+          buyer_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
         })
 
       ids = Conversations.list_unread_conversation_ids_for_buyer(buyer.id)
@@ -529,12 +622,12 @@ defmodule ArtsyNeighbor.ConversationsTest do
 
       _mine =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       _theirs =
         insert_conversation(other_buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       ids = Conversations.list_unread_conversation_ids_for_buyer(buyer.id)
@@ -553,7 +646,7 @@ defmodule ArtsyNeighbor.ConversationsTest do
 
       unread =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
           # vendor_last_read_at nil — never opened
         })
 
@@ -566,8 +659,8 @@ defmodule ArtsyNeighbor.ConversationsTest do
 
       read =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 10:00:00Z],
-          vendor_last_read_at: ~U[2026-04-10 11:00:00Z]
+          last_event_at: ~U[2026-04-10 10:00:00.000000Z],
+          vendor_last_read_at: ~U[2026-04-10 11:00:00.000000Z]
         })
 
       ids = Conversations.list_unread_conversation_ids_for_artist(artist.id)
@@ -588,12 +681,12 @@ defmodule ArtsyNeighbor.ConversationsTest do
 
       _mine =
         insert_conversation(buyer.id, artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       _theirs =
         insert_conversation(buyer.id, other_artist.id, %{
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       ids = Conversations.list_unread_conversation_ids_for_artist(artist.id)
@@ -685,7 +778,7 @@ defmodule ArtsyNeighbor.ConversationsTest do
       archived =
         insert_conversation(buyer.id, artist.id, %{
           status: :archived,
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       refute archived.id in Conversations.list_unread_conversation_ids_for_buyer(buyer.id)
@@ -697,7 +790,7 @@ defmodule ArtsyNeighbor.ConversationsTest do
       archived =
         insert_conversation(buyer.id, artist.id, %{
           status: :archived,
-          last_event_at: ~U[2026-04-10 12:00:00Z]
+          last_event_at: ~U[2026-04-10 12:00:00.000000Z]
         })
 
       refute archived.id in Conversations.list_unread_conversation_ids_for_artist(artist.id)
@@ -708,7 +801,7 @@ defmodule ArtsyNeighbor.ConversationsTest do
 
       insert_conversation(buyer.id, artist.id, %{
         status: :archived,
-        last_event_at: ~U[2026-04-10 12:00:00Z]
+        last_event_at: ~U[2026-04-10 12:00:00.000000Z]
       })
 
       refute Conversations.has_unread_conversations?(buyer.id, nil)
