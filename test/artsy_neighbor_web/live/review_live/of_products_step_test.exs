@@ -171,6 +171,37 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStepTest do
       assert_redirect(view, ~p"/orders/#{sale.order.id}")
     end
 
+    test "a page left open past the review window doesn't remind", %{conn: conn} do
+      sale = open_review_page(conn, 13)
+      view = live_page(sale)
+
+      # The window closes while the page is open (as if a day passed).
+      sale.order
+      |> Ecto.Changeset.change(completed_at: DateTime.add(sale.order.completed_at, -2, :day))
+      |> Repo.update!()
+
+      click_done(view)
+
+      assert_redirect(view, ~p"/orders/#{sale.order.id}")
+    end
+
+    test "a submit refused because the window closed shows the cards as closed", %{conn: conn} do
+      sale = open_review_page(conn, 13)
+      view = live_page(sale)
+      heron_id = to_string(sale.heron.id)
+
+      sale.order
+      |> Ecto.Changeset.change(completed_at: DateTime.add(sale.order.completed_at, -2, :day))
+      |> Repo.update!()
+
+      render_click(view, "set_stars", %{"product-id" => heron_id, "stars" => "4"})
+      html = render_submit(view, "submit_product", %{"product_id" => heron_id, "body" => ""})
+
+      assert html =~ "The review window for this order has closed."
+      # Kelp's card no longer offers a form.
+      refute has_element?(view, "#product-review-form-#{sale.kelp.id}")
+    end
+
     test "after the review window, works without a review aren't asked about", %{conn: conn} do
       # Completed 20 days ago: no new reviews, but the one of Heron was
       # just written, so it can still be changed and the page opens.

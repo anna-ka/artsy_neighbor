@@ -171,7 +171,13 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
   #   - a work has no review yet and one can still be written: reviews
   #     of works are optional, but encouraged (her decision 2026-12-21).
   # Otherwise straight back to the order.
+  #
+  # The review window is worked out again first: the page may have been
+  # open since before it closed, and then there is nothing left to ask
+  # about works without a review.
   def handle_event("done", _params, socket) do
+    socket = refresh_days_left(socket)
+
     if something_to_ask?(socket.assigns) do
       {:noreply, assign(socket, :confirming_leave, true)}
     else
@@ -193,6 +199,16 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
   # may hold review text.
   def handle_event(event, _params, socket) do
     UnexpectedEvent.reply(socket, __MODULE__, event)
+  end
+
+  # days_left as of now, from the order read again. Set once in mount;
+  # a page left open may outlast the review window.
+  defp refresh_days_left(socket) do
+    order = Orders.get_order!(socket.assigns.order.id)
+
+    socket
+    |> assign(:order, order)
+    |> assign(:days_left, Reviews.days_remaining_in_window(order))
   end
 
   defp back_to_order(socket) do
@@ -313,9 +329,13 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
            |> assign(:reviews, reviews)
            |> assign(:confirming_leave, false)}
 
+        # Closed since the page opened: the cards of works without a
+        # review then say so too (they follow days_left).
         {:error, :review_window_closed} ->
           {:noreply,
-           put_card_error(socket, product_id, "The review window for this order has closed.")}
+           socket
+           |> refresh_days_left()
+           |> put_card_error(product_id, "The review window for this order has closed.")}
 
         {:error, :edit_window_expired} ->
           {:noreply, put_card_error(socket, product_id, Reviews.edit_window_closed_message())}
