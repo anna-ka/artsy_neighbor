@@ -321,12 +321,15 @@ defmodule ArtsyNeighborWeb.ConversationLive.Show do
                          input. With a fixed id it would keep the old element,
                          and LiveView never overwrites the value of the input
                          that has focus. phx-mounted puts focus back in the
-                         new input, but only after a send (not on page load). --%>
+                         new input, but only after a send (not on page load).
+                         autocomplete="off": otherwise the browser offers
+                         messages typed earlier as suggestions. --%>
                     <.input
                       field={@form[:body]}
                       id={"new_msg_body-#{@message_key}"}
                       phx-mounted={@message_key != 0 && JS.focus()}
                       type="text"
+                      autocomplete="off"
                       placeholder="Type your message..."
                       phx-debounce="2000"
                       label=""

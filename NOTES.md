@@ -96,10 +96,6 @@ which she wants to try as soon as possible)
   one only if the old one is no longer open.
 - **Sending a message marks one's own conversation unread** (audit
   C-11; unread-badge code, so only with her OK).
-- **The browser suggests old text in the message box** (#22, the
-  second one): `autocomplete="off"`.
-- **No clear message when the username is typed instead of the email**
-  at log-in.
 
 **3. Header and phone layout** (they change every page, so they come
 before the page-by-page work)
@@ -177,6 +173,11 @@ the friends' feedback)
   bubble colour of the person who caused it, plus a mark that it's an
   order event (e.g. the side line). The pick-up message should read as
   sent by the vendor.
+- **Messages from LocalPalette need a date and time** (2026-12-21).
+  Today only the chat bubbles show one; the banners don't (the
+  messages from the site in the system inbox, and the order events in
+  an order's conversation, both drawn in `ConversationLive.Show` without
+  `format_message_time/1`). Goes well with "Who did what" above.
 - **The open-orders panel on the phone** looks like part of the
   conversation.
 - **A line telling the buyer how to buy.** The buyer's own

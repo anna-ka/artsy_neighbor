@@ -94,6 +94,70 @@ defmodule ArtsyNeighborWeb.UserLive.LoginTest do
     end
   end
 
+  describe "a username or nothing typed instead of the email" do
+    @username_message "Please type your email address here, not your username."
+
+    test "the password form says to type the email, and isn't sent", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/users/log-in")
+
+      html =
+        form(lv, "#login_form_password", user: %{email: "anna3", password: "123456"})
+        |> render_submit()
+
+      assert html =~ @username_message
+      # The typed name stays in the box, the password doesn't.
+      assert has_element?(lv, "#login_form_password input[name='user[email]'][value='anna3']")
+      refute html =~ "123456"
+      # Not handed on to the controller (phx-trigger-action).
+      refute has_element?(lv, "#login_form_password[phx-trigger-action]")
+      # Only under the box of the form that was sent.
+      refute has_element?(lv, "#login_form_magic", @username_message)
+    end
+
+    test "the log-in link form says the same and sends nothing", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/users/log-in")
+
+      html =
+        form(lv, "#login_form_magic", user: %{email: "anna3"})
+        |> render_submit()
+
+      assert html =~ @username_message
+      refute html =~ "If your email is in our system"
+      refute has_element?(lv, "#login_form_password", @username_message)
+    end
+
+    test "the message goes away once the address is fixed, also if sending is refused",
+         %{conn: conn} do
+      # Use up this address's limit of log-in emails (from other IPs).
+      email = "limited-#{System.unique_integer([:positive])}@example.com"
+
+      for n <- 1..10 do
+        ArtsyNeighbor.RateLimit.check(:login_link, address: email, ip: "10.9.8.#{n}")
+      end
+
+      {:ok, lv, _html} = live(conn, ~p"/users/log-in")
+
+      form(lv, "#login_form_magic", user: %{email: "anna3"}) |> render_submit()
+      assert has_element?(lv, "#login_form_magic", @username_message)
+
+      html = form(lv, "#login_form_magic", user: %{email: email}) |> render_submit()
+
+      refute html =~ "If your email is in our system"
+      refute has_element?(lv, "#login_form_magic", @username_message)
+    end
+
+    test "an empty box asks for the email", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/users/log-in")
+
+      html =
+        form(lv, "#login_form_password", user: %{email: "  ", password: "123456"})
+        |> render_submit()
+
+      assert html =~ "Please type your email address."
+      refute has_element?(lv, "#login_form_password[phx-trigger-action]")
+    end
+  end
+
   describe "login navigation" do
     test "redirects to registration page when the Register button is clicked", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/users/log-in")

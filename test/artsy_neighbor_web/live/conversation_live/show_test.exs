@@ -285,6 +285,12 @@ defmodule ArtsyNeighborWeb.ConversationLive.ShowTest do
       }
     end
 
+    test "the message box asks the browser not to suggest old text", %{conn: conn, conv: conv} do
+      {:ok, lv, _html} = live(conn, ~p"/messages/#{conv.id}")
+
+      assert has_element?(lv, "form[phx-submit='post_msg'] input[autocomplete='off']")
+    end
+
     test "buyer can post a message and it appears in the stream", %{conn: conn, conv: conv} do
       {:ok, lv, _html} = live(conn, ~p"/messages/#{conv.id}")
 

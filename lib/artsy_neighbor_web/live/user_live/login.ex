@@ -40,12 +40,16 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
           </div>
         </div>
 
+        <%!-- novalidate on both forms: the page checks the email itself
+             (email_problem/1), so the message under the box can say
+             what to type, instead of the browser's small bubble. --%>
         <.form
           :let={f}
-          for={@form}
+          for={@magic_form}
           id="login_form_magic"
           action={~p"/users/log-in"}
           phx-submit="submit_magic"
+          novalidate
         >
           <.input
             readonly={!!@current_scope}
@@ -65,11 +69,12 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
 
         <.form
           :let={f}
-          for={@form}
+          for={@password_form}
           id="login_form_password"
           action={~p"/users/log-in"}
           phx-submit="submit_password"
           phx-trigger-action={@trigger_submit}
+          novalidate
         >
           <.input
             readonly={!!@current_scope}
@@ -80,12 +85,12 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
             required
           />
           <.input
-            field={@form[:password]}
+            field={f[:password]}
             type="password"
             label="Password"
             autocomplete="current-password"
           />
-          <.button variant="main" class="w-full" name={@form[:remember_me].name} value="true">
+          <.button variant="main" class="w-full" name={f[:remember_me].name} value="true">
             Log in and stay logged in <span aria-hidden="true">→</span>
           </.button>
           <.button class="w-full mt-2">
@@ -103,20 +108,43 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
       Phoenix.Flash.get(socket.assigns.flash, :email) ||
         get_in(socket.assigns, [:current_scope, Access.key(:user), Access.key(:email)])
 
+    # Two forms with the same field, kept apart so a message about the
+    # email shows only under the box of the form that was sent.
     form = to_form(%{"email" => email}, as: "user")
 
     {:ok,
      assign(socket,
-       form: form,
+       magic_form: form,
+       password_form: form,
        trigger_submit: false,
        # For the limit on log-in emails per IP (see send_login_link/2).
        client_ip: ClientIp.from_session(session)
      )}
   end
 
+  # The password is checked by UserSessionController after the form is
+  # sent to it (phx-trigger-action); this only checks the email first.
   @impl true
-  def handle_event("submit_password", _params, socket) do
-    {:noreply, assign(socket, :trigger_submit, true)}
+  def handle_event("submit_password", %{"user" => user_params}, socket)
+      when is_map(user_params) do
+    case form_fields(user_params) do
+      %{"email" => email} when is_binary(email) ->
+        case email_problem(email) do
+          # An earlier message about the email isn't cleared here: the
+          # form is now posted to the controller and the page reloads.
+          # Replacing the form now could empty the password box before
+          # the browser sends it.
+          nil ->
+            {:noreply, assign(socket, :trigger_submit, true)}
+
+          problem ->
+            # Only the email goes back into the form, never the password.
+            {:noreply, assign(socket, :password_form, form_with_email_error(email, problem))}
+        end
+
+      _no_email ->
+        UnexpectedEvent.reply(socket, __MODULE__, "submit_password")
+    end
   end
 
   # The form's fields always come as a map, with the email as text;
@@ -126,7 +154,17 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
   def handle_event("submit_magic", %{"user" => user_params}, socket) when is_map(user_params) do
     case form_fields(user_params) do
       %{"email" => email} when is_binary(email) ->
-        send_login_link(socket, email)
+        case email_problem(email) do
+          nil ->
+            # A fresh form first, so an earlier message about the email
+            # doesn't stay under the box if the sending is refused (too
+            # many emails asked for, or no IP).
+            socket = assign(socket, :magic_form, to_form(%{"email" => email}, as: "user"))
+            send_login_link(socket, email)
+
+          problem ->
+            {:noreply, assign(socket, :magic_form, form_with_email_error(email, problem))}
+        end
 
       _no_email ->
         UnexpectedEvent.reply(socket, __MODULE__, "submit_magic")
@@ -138,6 +176,34 @@ defmodule ArtsyNeighborWeb.UserLive.Login do
   # ignored instead of crashing the page. Logs only the event's name.
   def handle_event(event, _params, socket) do
     UnexpectedEvent.reply(socket, __MODULE__, event)
+  end
+
+  # What is wrong with the typed email, said so that the person knows
+  # what to type, or nil if it looks like an address. People often type
+  # their username here (a log-in elsewhere may ask for one), so an
+  # entry without "@" gets its own message. This is not a full check of
+  # the address: a wrong one just finds no account, as before.
+  defp email_problem(email) do
+    email = String.trim(email)
+
+    cond do
+      email == "" ->
+        "Please type your email address."
+
+      not String.contains?(email, "@") ->
+        "Please type your email address here, not your username. " <>
+          "An email address has an @ in it, like name@example.com."
+
+      true ->
+        nil
+    end
+  end
+
+  # The form again with the typed email and a message under its box.
+  # The input shows errors only for a field that was used, which a
+  # field in the form's params counts as.
+  defp form_with_email_error(email, message) do
+    to_form(%{"email" => email}, as: "user", errors: [email: {message, []}])
   end
 
   # Counted per address and per IP before the address is looked up
