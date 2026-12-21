@@ -164,14 +164,18 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
     end
   end
 
-  # "Done — back to order". If a card has stars or text that weren't
-  # submitted, ask first (only each card's own button saves; "Done"
-  # doesn't), so nothing typed is lost without a word.
+  # "Done — back to order". Asks first, every time, if
+  #   - a card has stars or text that weren't submitted (only each
+  #     card's own button saves; "Done" doesn't), so nothing typed is
+  #     lost without a word; or
+  #   - a work has no review yet and one can still be written: reviews
+  #     of works are optional, but encouraged (her decision 2026-12-21).
+  # Otherwise straight back to the order.
   def handle_event("done", _params, socket) do
-    if unsaved_titles(socket.assigns.products, socket.assigns.reviews) == [] do
-      {:noreply, back_to_order(socket)}
-    else
+    if something_to_ask?(socket.assigns) do
       {:noreply, assign(socket, :confirming_leave, true)}
+    else
+      {:noreply, back_to_order(socket)}
     end
   end
 
@@ -193,6 +197,28 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
 
   defp back_to_order(socket) do
     push_navigate(socket, to: ~p"/orders/#{socket.assigns.order.id}")
+  end
+
+  defp something_to_ask?(assigns) do
+    unsaved_titles(assigns.products, assigns.reviews) != [] or
+      unreviewed_titles(assigns.products, assigns.reviews, assigns.days_left) != []
+  end
+
+  # The titles of the works that have no review yet and can still get
+  # one: the review window is open (days_left above 0), and no admin
+  # removed this work's review. A review the buyer deleted themselves
+  # counts as none (it isn't loaded), so it may be written again.
+  defp unreviewed_titles(products, reviews, days_left) do
+    if days_left > 0 do
+      products
+      |> Enum.filter(fn product ->
+        state = reviews[product.id]
+        is_nil(state.existing_review) and not state.removed_by_admin
+      end)
+      |> Enum.map(fn product -> product.title end)
+    else
+      []
+    end
   end
 
   # The titles of the works whose card has stars or text the buyer
@@ -278,17 +304,14 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
               %{r | submitted: true, editing: false, existing_review: saved_review, error: nil}
             end)
 
-          # If that was the last unsaved card, the question after "Done"
-          # is answered: close it, so typing on another card later doesn't
-          # bring it back without "Done" being pressed again.
-          confirming_leave =
-            socket.assigns.confirming_leave and
-              unsaved_titles(socket.assigns.products, reviews) != []
-
+          # A submitted card answers the question after "Done": it
+          # closes, so it doesn't change under the buyer while they type
+          # on another card. Pressing "Done" again asks again, about
+          # what is left then.
           {:noreply,
            socket
            |> assign(:reviews, reviews)
-           |> assign(:confirming_leave, confirming_leave)}
+           |> assign(:confirming_leave, false)}
 
         {:error, :review_window_closed} ->
           {:noreply,
@@ -467,30 +490,73 @@ defmodule ArtsyNeighborWeb.ReviewLive.OfProductsStep do
         </div>
 
         <% unsaved = unsaved_titles(@products, @reviews) %>
-        <%!-- Asked after "Done" while a card has stars or text not yet submitted --%>
+        <% unreviewed = unreviewed_titles(@products, @reviews, @days_left) %>
+        <% asking = @confirming_leave and (unsaved != [] or unreviewed != []) %>
+        <%!-- Asked after "Done". Unsaved stars or text come first, since
+             something would be lost; otherwise a reminder of the works
+             not reviewed yet. --%>
+        <%!-- Both questions are pop-ups (DaisyUI's modal, drawn by the
+             server), so they can't be missed below a long order.
+             Clicking outside the box or pressing Escape counts as
+             staying. --%>
         <div
-          :if={@confirming_leave and unsaved != []}
-          id="unsaved-reviews-warning"
-          class="rounded-lg border border-warning bg-warning/10 p-4 space-y-3"
+          :if={asking}
+          class="modal modal-open"
+          phx-window-keydown="stay"
+          phx-key="Escape"
         >
-          <p class="font-semibold">
-            You haven't submitted your review of {join_titles(unsaved)}.
-          </p>
-          <p class="text-sm">
-            Leave anyway? What you wrote there will be lost.
-          </p>
-          <div class="flex flex-wrap gap-3">
-            <button phx-click="stay" class="btn btn-primary btn-sm">
-              Stay and submit
-            </button>
-            <button phx-click="leave_without_saving" class="btn btn-ghost btn-sm">
-              Leave without saving
-            </button>
+          <div
+            :if={unsaved != []}
+            id="unsaved-reviews-warning"
+            class="modal-box max-w-md space-y-3"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unsaved-reviews-title"
+          >
+            <p id="unsaved-reviews-title" class="font-semibold text-lg">
+              You haven't submitted your review of {join_titles(unsaved)}.
+            </p>
+            <p>
+              Leave anyway? What you wrote there will be lost.
+            </p>
+            <div class="modal-action flex-col gap-2 sm:flex-row">
+              <button phx-click="stay" class="btn btn-primary w-full sm:w-auto">
+                Stay and submit
+              </button>
+              <button phx-click="leave_without_saving" class="btn btn-ghost w-full sm:w-auto">
+                Leave without saving
+              </button>
+            </div>
           </div>
+
+          <div
+            :if={unsaved == []}
+            id="unreviewed-works-reminder"
+            class="modal-box max-w-md space-y-3"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unreviewed-works-title"
+          >
+            <p id="unreviewed-works-title" class="font-semibold text-lg">
+              You haven't reviewed {join_titles(unreviewed)} yet.
+            </p>
+            <p>
+              Reviews are optional, but they help other buyers and the artist.
+            </p>
+            <div class="modal-action flex-col gap-2 sm:flex-row">
+              <button phx-click="stay" class="btn btn-primary w-full sm:w-auto">
+                {if length(unreviewed) == 1, do: "Review it now", else: "Review them now"}
+              </button>
+              <button phx-click="leave_without_saving" class="btn btn-ghost w-full sm:w-auto">
+                {if length(unreviewed) == 1, do: "Skip it for now", else: "Skip them for now"}
+              </button>
+            </div>
+          </div>
+          <div class="modal-backdrop" phx-click="stay"></div>
         </div>
 
         <button
-          :if={not (@confirming_leave and unsaved != [])}
+          :if={not asking}
           phx-click="done"
           class="btn btn-ghost w-full"
         >
