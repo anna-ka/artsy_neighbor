@@ -90,10 +90,6 @@ which she wants to try as soon as possible)
   Remove or keep the log line once settled. Same day, after deploying
   it: not reproduced (she logged in and out on the iPhone several
   times). Kept open, with the log line, in case it comes back.
-- **To check together on the preview:** asking to buy a work in a
-  conversation with an old pending request seemed to drop the old one
-  (W8). The code adds the new work to the open order, and starts a new
-  one only if the old one is no longer open.
 - **Sending a message marks one's own conversation unread** (audit
   C-11; unread-badge code, so only with her OK).
 
@@ -290,7 +286,8 @@ the friends' feedback)
   2026-12-11: card payment through the site, likely Stripe Connect;
   cash or e-transfer not encouraged or built for). Which provider; when
   money is reserved and taken (a card reservation lapses after about a
-  week, which clashes with a pick-up arranged later); how the site's
+  week, which clashes with a pick-up arranged later; unconfirmed
+  requests expire after 7 days, see the second round); how the site's
   fee is collected; refunds and cancellations, including her idea of a
   short **undo for the vendor** (W8: roll a sale back within an hour or
   up to 12 hours, the card fee paid by the buyer, before GST/PST is
@@ -365,6 +362,20 @@ payments.
 - Usernames compared case-insensitively ("Maren" vs "maren", S-18).
 - `sobelow` + `mix deps.audit` in precommit (S-17); `rel="noopener"`
   on message links (S-18).
+
+**Requests expire after 7 days** (decided 2026-12-21). Today a
+request the vendor never confirms stays open forever: nothing runs on
+a timer (the only automatic cancels are when an account is closed).
+It holds no work back, but the buyer gets no answer, it stays under
+"Open orders", and works asked for later in that conversation go into
+it. To do: a daily check (the app's first scheduled job) that cancels
+`:requested` orders older than 7 days, with a message from
+LocalPalette in the order's conversation, through the usual
+`Orders` path (scope-free like `cancel_open_orders_of_artist/2`, and
+`with_locked_order/4`). Perhaps a reminder to the vendor after 3 days.
+It matters much more once a request checks or reserves the card: the
+reservation must be released when the request lapses, and a card hold
+itself lapses after about a week (see the payment plan doc item).
 
 **Payments in test mode** (if the plan chooses Stripe): testers click
 through Stripe's real artist sign-up and checkout with its test card
