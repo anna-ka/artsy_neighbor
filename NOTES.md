@@ -90,6 +90,11 @@ which she wants to try as soon as possible)
   Remove or keep the log line once settled. Same day, after deploying
   it: not reproduced (she logged in and out on the iPhone several
   times). Kept open, with the log line, in case it comes back.
+  It came back 2026-12-21 ~5:40 pm local (after logging in on the
+  phone), but the line had scrolled out of `fly logs` and the
+  fly-metrics.net log search failed (502, "Error on multisearch").
+  Parked 2026-12-22 (her choice). Next time: run `fly logs` within a
+  few minutes, before the line scrolls away.
 
 **3. Header and phone layout** (they change every page, so they come
 before the page-by-page work)
@@ -99,12 +104,28 @@ before the page-by-page work)
   top right for the account links (maybe categories too). Consider a
   menu that stays while scrolling. Fixes the nav strip cut off on small
   screens.
+  **Decided 2026-12-22** (mockup `docs/design/mockups/phone-header.html`,
+  option A6): on phones one row, sticky: logo (40 px, no name), a
+  search box ("Search art"), then a person icon with "Account" under it
+  ("Log in" for visitors) and a "Menu" icon with its word. The category
+  strip stays under it, slides away only while scrolling down, comes
+  back on scrolling up. The Menu opens with the categories at the top,
+  then About us · Artists · Account · Your shop (Offer art for
+  non-artists) · Orders · Messages · Admin; visitors get Log in and
+  Register first. A dot on Menu when something inside has one.
+  Desktop unchanged for now (her tweaks come later). Replaces the
+  "no drop-down menus" rule of Phase D, on phones only.
 - **Menu order** (W1): About us · Artists · Account · Your shop ·
   Orders · Messages · Admin (when admin). On the phone, "All
   categories" starts at the left edge.
 - **One consistent font scale** in the design system (W1): menus are
   small next to the hero text; headings and their "see all" links
   differ, but not enough to look meant.
+  **Decided 2026-12-22:** on phones two text sizes, 17 px for
+  everything read or tapped (Apple's default) and 14 px for small
+  things, headings clearly above (about 22 and 30). Replaces the
+  15 / 14 of 2026-10-22. Named sizes in `app.css`; pages use only
+  those. Header first, then page by page with screenshots.
 - **Logo polish and the favicon**, with the designer (W1); also fixes
   the 404 on the fingerprinted favicon.
 - **Tables become small cards on the phone** (W6, W8, #38): the

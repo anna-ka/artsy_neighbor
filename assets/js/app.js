@@ -326,6 +326,107 @@ const liveSocket = new LiveSocket("/live", Socket, {
   hooks: {...colocatedHooks, BioClamp, PhotoShrink, ScrollRow, ScrollToBottom},
 })
 
+// ---------- The phone header ----------
+// The site hat (header + category bar) and the Menu of the phone header
+// (Layouts.navlayout/1 and phone_menu; CSS "Phone header"). Scripts for
+// the whole page rather than hooks, because hooks run only on LiveView
+// pages and the header is also on pages without LiveView (the contact
+// page). They look the elements up each time: a new page replaces them.
+// Changes are made with liveSocket.js(), which works on any page and on
+// LiveView pages keeps them when LiveView next updates the page (say, a
+// new message arrives while the menu is open).
+const pageJS = liveSocket.js()
+
+const setOrRemove = (element, name, on) => {
+  if (on) {
+    pageJS.setAttribute(element, name, "")
+  } else {
+    pageJS.removeAttribute(element, name)
+  }
+}
+
+// The Menu: its button opens and closes the panel; it also closes on a
+// tap outside the menu, the Escape key, a tap on a link in it, and when
+// a new page starts loading. Open means data-open on the menu (the CSS
+// shows the panel) and aria-expanded="true" on the button (screen
+// readers say whether it is open).
+const phoneMenu = () => document.getElementById("phone-menu")
+const phoneMenuIsOpen = () => {
+  const menu = phoneMenu()
+  return menu !== null && menu.hasAttribute("data-open")
+}
+const setPhoneMenuOpen = open => {
+  const menu = phoneMenu()
+  if (!menu) return
+  setOrRemove(menu, "data-open", open)
+  const button = menu.querySelector("[data-menu-button]")
+  pageJS.setAttribute(button, "aria-expanded", open ? "true" : "false")
+}
+
+document.addEventListener("click", event => {
+  const menu = phoneMenu()
+  if (!menu) return
+  if (event.target.closest("[data-menu-button]")) {
+    setPhoneMenuOpen(!phoneMenuIsOpen())
+  } else if (!menu.contains(event.target) || event.target.closest(".phone-menu-panel a")) {
+    if (phoneMenuIsOpen()) setPhoneMenuOpen(false)
+  }
+})
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && phoneMenuIsOpen()) {
+    setPhoneMenuOpen(false)
+    phoneMenu().querySelector("[data-menu-button]").focus()
+  }
+})
+window.addEventListener("phx:page-loading-start", () => {
+  if (phoneMenuIsOpen()) setPhoneMenuOpen(false)
+})
+
+// The site hat on phones: CSS keeps it at the top of the screen. Two
+// attributes on it tell the CSS more:
+//   data-scrolled     the page is scrolled at all (a thin shadow shows
+//                     where the header ends)
+//   data-cats-hidden  the category bar is slid away: set while scrolling
+//                     down, removed on scrolling up a little or near the
+//                     top. Never while the menu is open.
+// On wider screens the CSS ignores both.
+// stepPixels: how far the page must move one way before the bar hides
+// or comes back, so a shaky finger doesn't make it flicker.
+const stepPixels = 6
+let lastScrollY = window.scrollY
+let hatUpdateWaiting = false
+
+const updateSiteHat = () => {
+  hatUpdateWaiting = false
+  const hat = document.getElementById("site-hat")
+  if (!hat) return
+  // Below 0 happens when an iPhone bounces at the top.
+  const y = Math.max(window.scrollY, 0)
+  setOrRemove(hat, "data-scrolled", y > 0)
+
+  if (y <= hat.offsetHeight || phoneMenuIsOpen()) {
+    setOrRemove(hat, "data-cats-hidden", false)
+    lastScrollY = y
+  } else if (y > lastScrollY + stepPixels) {
+    setOrRemove(hat, "data-cats-hidden", true)
+    lastScrollY = y
+  } else if (y < lastScrollY - stepPixels) {
+    setOrRemove(hat, "data-cats-hidden", false)
+    lastScrollY = y
+  }
+}
+
+// At most once per screen redraw, however often the browser reports scrolling.
+window.addEventListener("scroll", () => {
+  if (!hatUpdateWaiting) {
+    hatUpdateWaiting = true
+    requestAnimationFrame(updateSiteHat)
+  }
+}, {passive: true})
+// A new page starts at the top with a fresh hat: set it up right away.
+window.addEventListener("phx:page-loading-stop", updateSiteHat)
+updateSiteHat()
+
 // The server can ask for an element to be scrolled to the top of the
 // screen (push_event "scroll-into-view" with the element's id), e.g. the
 // artist's reviews after a page number is pressed: a LiveView patch

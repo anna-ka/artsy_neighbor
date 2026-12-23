@@ -43,8 +43,11 @@ defmodule ArtsyNeighborWeb.Layouts do
     </div>
 
     <%!-- The "site hat": header and category bar, with the same water
-         behind them, fading into the page colour towards the bottom. --%>
-    <div class="site-hat">
+         behind them, fading into the page colour towards the bottom.
+         On phones it stays at the top of the screen; the category bar
+         slides away while scrolling down and comes back on scrolling up
+         ("The phone header" in assets/js/app.js, CSS "Phone header"). --%>
+    <div id="site-hat" class="site-hat">
       <div class="hat-photo water-mask" aria-hidden="true"></div>
       <div class="hat-fade" aria-hidden="true"></div>
 
@@ -63,9 +66,11 @@ defmodule ArtsyNeighborWeb.Layouts do
           </.link>
 
           <%!-- Search isn't built yet. The box can't be typed into
-             (readonly), so nobody types a search that goes nowhere. --%>
+             (readonly), so nobody types a search that goes nowhere.
+             Two versions: the wide one with its button (CSS hides it on
+             phones) and a short one for phones (hidden on wider screens). --%>
           <.placeholder what="Search">
-            <label class="header-search-box">
+            <label class="header-search-box desktop-only">
               <.icon name="hero-magnifying-glass" class="size-[18px] flex-none" />
               <input
                 type="search"
@@ -75,11 +80,28 @@ defmodule ArtsyNeighborWeb.Layouts do
                 readonly
               />
             </label>
-            <button type="button" class="btn-base btn-ordinary header-search-button">Search</button>
+            <button
+              type="button"
+              class="btn-base btn-ordinary header-search-button desktop-only"
+            >
+              Search
+            </button>
+            <label class="header-search-box phone-only">
+              <.icon name="hero-magnifying-glass" class="size-[18px] flex-none" />
+              <input type="search" name="q" placeholder="Search art" aria-label="Search" readonly />
+            </label>
           </.placeholder>
 
           <.header_links
             current_scope={@current_scope}
+            has_unread={@has_unread}
+            pending_reviews_as_buyer={@pending_reviews_as_buyer}
+            pending_reviews_as_vendor={@pending_reviews_as_vendor}
+          />
+
+          <.phone_menu
+            current_scope={@current_scope}
+            nav_categories={@nav_categories}
             has_unread={@has_unread}
             pending_reviews_as_buyer={@pending_reviews_as_buyer}
             pending_reviews_as_vendor={@pending_reviews_as_vendor}
@@ -186,8 +208,8 @@ defmodule ArtsyNeighborWeb.Layouts do
   # Register. Logged in: About us · Artists · Offer art (or "Your shop" for
   # artists) · Messages · Orders · Admin (admins only) · Account. Plain
   # links, no drop-down menus (decided in Phase D of
-  # docs/plans/2026-10-15-theme-and-components.md). On phones "Log in"
-  # and "Register" move to the front (header-first).
+  # docs/plans/2026-10-15-theme-and-components.md). Wider screens only:
+  # on phones CSS hides these and phone_menu shows instead.
   attr :current_scope, :map, default: nil
   attr :has_unread, :boolean, default: false
   attr :pending_reviews_as_buyer, :integer, default: 0
@@ -202,7 +224,7 @@ defmodule ArtsyNeighborWeb.Layouts do
       assign(assigns, logged_in: user != nil, artist?: artist != nil, admin?: admin == true)
 
     ~H"""
-    <nav aria-label="Site" class="header-links">
+    <nav aria-label="Site" class="header-links desktop-only">
       <.placeholder what="About us page">
         <a href="#">About us</a>
       </.placeholder>
@@ -236,10 +258,129 @@ defmodule ArtsyNeighborWeb.Layouts do
         <.link :if={@admin?} navigate={~p"/admin"}>Admin</.link>
         <.link navigate={~p"/account"}>Account</.link>
       <% else %>
-        <.link navigate={~p"/users/log-in"} class="header-first">Log in</.link>
-        <.link navigate={~p"/users/register"} class="header-first">Register</.link>
+        <.link navigate={~p"/users/log-in"}>Log in</.link>
+        <.link navigate={~p"/users/register"}>Register</.link>
       <% end %>
     </nav>
+    """
+  end
+
+  # The phone header's right end (CSS hides it on wider screens, where
+  # header_links shows instead): a person icon ("Account", or "Log in"
+  # for visitors) and a "Menu" button that opens a panel under the
+  # header. The panel starts with the categories (the same ones as the
+  # category bar, which slides away while scrolling), then the site's
+  # links in the order agreed on 2026-12-22 (NOTES, first round, step 3).
+  # Opening and closing: "The phone header" in assets/js/app.js (a
+  # script for the whole page, not a hook, so it works on pages without
+  # LiveView too, such as the contact page).
+  # A dot on "Menu" when something inside has one: red for new messages
+  # (it wins), ochre for a review to write.
+  attr :current_scope, :map, default: nil
+  attr :nav_categories, :list, default: []
+  attr :has_unread, :boolean, default: false
+  attr :pending_reviews_as_buyer, :integer, default: 0
+  attr :pending_reviews_as_vendor, :integer, default: 0
+
+  defp phone_menu(assigns) do
+    user = assigns.current_scope && assigns.current_scope.user
+    artist = assigns.current_scope && assigns.current_scope.artist
+    admin = assigns.current_scope && assigns.current_scope.admin
+
+    review_to_write? =
+      assigns.pending_reviews_as_buyer > 0 or assigns.pending_reviews_as_vendor > 0
+
+    menu_dot =
+      cond do
+        assigns.has_unread -> :unread
+        review_to_write? -> :review
+        true -> nil
+      end
+
+    assigns =
+      assign(assigns,
+        logged_in: user != nil,
+        artist?: artist != nil,
+        admin?: admin == true,
+        menu_dot: menu_dot
+      )
+
+    ~H"""
+    <div id="phone-menu" class="phone-menu phone-only">
+      <.link
+        navigate={if @logged_in, do: ~p"/account", else: ~p"/users/log-in"}
+        class="phone-icon-button"
+      >
+        <.icon name="hero-user" class="size-6" />
+        <span>{if @logged_in, do: "Account", else: "Log in"}</span>
+      </.link>
+
+      <button
+        type="button"
+        class="phone-icon-button"
+        aria-expanded="false"
+        aria-controls="phone-menu-panel"
+        data-menu-button
+      >
+        <.icon name="hero-bars-3" class="size-6" />
+        <span>Menu</span>
+        <span :if={@menu_dot == :unread} class="header-dot header-dot-unread" aria-hidden="true"></span>
+        <span :if={@menu_dot == :unread} class="sr-only">(new messages)</span>
+        <span :if={@menu_dot == :review} class="header-dot header-dot-review" aria-hidden="true"></span>
+        <span :if={@menu_dot == :review} class="sr-only">(a review to write)</span>
+      </button>
+
+      <nav id="phone-menu-panel" class="phone-menu-panel" aria-label="Menu">
+        <h2 class="phone-menu-heading">Categories</h2>
+        <ul class="phone-menu-categories">
+          <li><.link navigate={~p"/categories"}>All categories</.link></li>
+          <li :for={category <- @nav_categories}>
+            <.link navigate={~p"/products?#{[category_id: category.id]}"}>{category.name}</.link>
+          </li>
+        </ul>
+
+        <ul class="phone-menu-links">
+          <%= if @logged_in do %>
+            <li>
+              <.placeholder what="About us page"><a href="#">About us</a></.placeholder>
+            </li>
+            <li><.link navigate={~p"/artists"}>Artists</.link></li>
+            <li><.link navigate={~p"/account"}>Account</.link></li>
+            <li :if={@artist?}>
+              <.link navigate={~p"/vendor"}>
+                Your shop
+                <span :if={@pending_reviews_as_vendor > 0} class="menu-badge menu-badge-review">
+                  Review to write
+                </span>
+              </.link>
+            </li>
+            <li :if={!@artist?}><.link navigate={~p"/offer-art"}>Offer art</.link></li>
+            <li>
+              <.link navigate={~p"/orders"}>
+                Orders
+                <span :if={@pending_reviews_as_buyer > 0} class="menu-badge menu-badge-review">
+                  Review to write
+                </span>
+              </.link>
+            </li>
+            <li>
+              <.link navigate={~p"/messages"}>
+                Messages <span :if={@has_unread} class="menu-badge menu-badge-unread">New</span>
+              </.link>
+            </li>
+            <li :if={@admin?}><.link navigate={~p"/admin"}>Admin</.link></li>
+          <% else %>
+            <li><.link navigate={~p"/users/log-in"}>Log in</.link></li>
+            <li><.link navigate={~p"/users/register"}>Register</.link></li>
+            <li>
+              <.placeholder what="About us page"><a href="#">About us</a></.placeholder>
+            </li>
+            <li><.link navigate={~p"/artists"}>Artists</.link></li>
+            <li><.link navigate={~p"/offer-art"}>Offer art</.link></li>
+          <% end %>
+        </ul>
+      </nav>
+    </div>
     """
   end
 

@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: phone header</title>
+<!--
+  Static design mockup — not part of the app.
+  Comparison sheet for a leaner header on the phone (first round,
+  step 3, 2026-12-22). Each frame is one phone screen, drawn at a fixed
+  width (390 px = iPhone 14, 360 px = a small Android phone), showing
+  the header, the category strip and the start of the home page, so
+  you can see how much room is left for the page itself.
+  Colours, fonts and the water background copy the real app
+  (assets/css/app.css), not the older directions in mockup.css.
+  View with serve.py (see README.md), then open
+  http://127.0.0.1:8765/docs/design/mockups/phone-header.html
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,100..900,0..100,0..1&display=swap">
+<style>
+  @font-face { font-family: "Sentient"; font-weight: 200 700; font-style: normal;
+               src: url("fonts/Sentient_Complete/Fonts/WEB/fonts/Sentient-Variable.woff2") format("woff2"); }
+  @font-face { font-family: "Switzer"; font-weight: 400; font-style: normal;
+               src: url("fonts/Switzer/Fonts/WEB/fonts/Switzer-Regular.woff2") format("woff2"); }
+  @font-face { font-family: "Switzer"; font-weight: 500; font-style: normal;
+               src: url("fonts/Switzer/Fonts/WEB/fonts/Switzer-Medium.woff2") format("woff2"); }
+
+  /* The app's theme (assets/css/app.css). */
+  :root {
+    --color-base-100: #FFFDF9; --color-base-200: #F5F1EA; --color-base-300: #D6CFC3;
+    --color-base-content: #1E1C19; --color-muted: #55504A; --color-secondary: #5A5E80;
+    --color-error: #A63A2E;
+    --radius-field: 10px; --radius-box: 16px;
+    --font-sans: "Switzer", system-ui, sans-serif;
+    --font-heading: "Sentient", Georgia, serif;
+    --font-wordmark: "Fraunces", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #E9E6E0; font-family: var(--font-sans); color: var(--color-base-content); }
+
+  /* ---------- The sheet ---------- */
+  .sheet { padding: 24px 28px 48px; }
+  .sheet h1 { font-family: var(--font-heading); font-weight: 400; font-size: 28px; margin: 0 0 6px; }
+  .sheet > p { margin: 0 0 18px; max-width: 90ch; color: var(--color-muted); }
+  .row { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 36px; }
+  .frame-box { display: flex; flex-direction: column; gap: 8px; }
+  .frame-label { font-size: 15px; font-weight: 500; }
+  .frame-note { font-size: 13px; color: var(--color-muted); max-width: var(--w); line-height: 1.35; }
+
+  /* One phone screen. */
+  .phone { --w: 390px; width: var(--w); height: 640px; overflow: hidden; position: relative;
+           background: var(--color-base-100); border-radius: 18px;
+           box-shadow: 0 0 0 1px #C9C3B8, 0 6px 20px rgba(0,0,0,.08); }
+  .phone.small { --w: 360px; }
+
+  /* ---------- Site hat: water photo behind header + category strip ---------- */
+  .site-hat { position: relative; overflow: hidden; }
+  .hat-photo { position: absolute; inset: 0; pointer-events: none;
+               background: var(--color-secondary); opacity: .22;
+               -webkit-mask-image: url("../../../priv/static/images/hat-water-wave.jpg");
+               mask-image: url("../../../priv/static/images/hat-water-wave.jpg");
+               -webkit-mask-size: cover; mask-size: cover;
+               -webkit-mask-position: center 58%; mask-position: center 58%;
+               mask-mode: luminance; }
+  .hat-fade { position: absolute; inset: 0; pointer-events: none;
+              background: linear-gradient(to bottom, transparent 45%, var(--color-base-100)); }
+  .site-hat > * { position: relative; }
+
+  /* ---------- Header row ---------- */
+  .top { display: flex; align-items: center; gap: 6px; padding: 8px 12px 8px 14px; }
+  .brand { display: flex; align-items: center; gap: 8px; text-decoration: none; color: inherit; flex: none; }
+  .brand img { width: var(--logo, 48px); height: var(--logo, 48px); object-fit: contain; display: block; }
+  .brand.stacked { flex-direction: column; gap: 0; align-items: center; }
+  .wordmark { font-family: var(--font-wordmark); font-weight: 300; font-size: var(--wm, 20px);
+              font-variation-settings: "SOFT" 100, "WONK" 1; white-space: nowrap; }
+  .wave-letter { display: inline-block; }
+  .spacer { flex: 1; }
+
+  /* Icon buttons with a small word under the icon. */
+  .icon-btn { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+              gap: 2px; min-width: 52px; height: 52px; padding: 0 4px; border-radius: var(--radius-field);
+              border: 1px solid transparent; background: transparent; color: var(--color-base-content);
+              font: 400 12.5px var(--font-sans); }
+  .icon-btn svg { width: 24px; height: 24px; }
+  .icon-btn.boxed { border-color: var(--color-base-300); background: var(--color-base-100); }
+  /* A labelled button with icon and word side by side. */
+  .menu-btn { position: relative; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px;
+              border-radius: var(--radius-field); border: 1px solid var(--color-base-content);
+              background: var(--color-base-100); font: 400 16px var(--font-sans); color: var(--color-base-content); flex: none; }
+  .menu-btn svg { width: 22px; height: 22px; }
+  .dot { position: absolute; top: 5px; right: 7px; width: 10px; height: 10px; border-radius: 50%;
+         background: var(--color-error); box-shadow: 0 0 0 2px var(--color-base-100); }
+  .menu-btn .dot { top: -4px; right: -4px; }
+
+  /* Search box. */
+  .search-box { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; min-width: 0;
+                border: 1px solid var(--color-base-300); border-radius: var(--radius-field);
+                background: var(--color-base-100); color: var(--color-muted); font-size: 15.5px; white-space: nowrap; overflow: hidden; }
+  .search-box svg { width: 18px; height: 18px; flex: none; }
+  .search-box.in-row { flex: 1; }
+  .search-row { padding: 0 12px 8px 14px; }
+  .search-row .search-box { width: 100%; }
+
+  /* ---------- Category strip ---------- */
+  .cats { display: flex; gap: 22px; padding: 10px 14px; border-top: 1px solid var(--color-base-300);
+          border-bottom: 1px solid var(--color-base-300); background: rgba(255,253,249,.6);
+          white-space: nowrap; overflow: hidden; font-size: 15.5px; position: relative; }
+  .cats::after { content: "»"; position: absolute; right: 0; top: 0; bottom: 0; width: 34px; display: flex; align-items: center;
+                 justify-content: center; font-size: 20px; background: linear-gradient(to right, transparent, var(--color-base-100) 40%); }
+
+  /* ---------- Start of the home page ---------- */
+  .page { padding: 16px 16px; }
+  .hero-img { width: 100%; aspect-ratio: 1400 / 1036; object-fit: cover; border-radius: var(--radius-box); display: block; }
+  .page h2 { font-family: var(--font-heading); font-weight: 400; font-size: 30px; line-height: 1.25; margin: 14px 0 0; }
+
+  .page p.more { font-size: 17px; line-height: 1.5; margin: 12px 0 0; }
+  .page h3.more { font-family: var(--font-heading); font-weight: 400; font-size: 24px; margin: 24px 0 12px; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tiles div { aspect-ratio: 1; border-radius: var(--radius-box); background: var(--color-base-200); }
+
+  /* Sticky frames: the phone scrolls inside, the header row stays at
+     the top. It sits outside the water "hat" (a sticky element can't
+     leave its parent), so it has its own water layer. */
+  .phone.scroll { overflow-y: auto; scrollbar-width: none; }
+  .sticky-top { position: sticky; top: 0; z-index: 3; background: var(--color-base-100); overflow: hidden; }
+  .sticky-top > .top { position: relative; }
+  .sticky-top.scrolled { box-shadow: 0 1px 0 var(--color-base-300), 0 4px 10px rgba(0,0,0,.06); }
+
+  /* A6: the proposed type scale (17 px read/tap, 14 px small). */
+  .scale17 .cats, .scale17 .search-box, .scale17 .page p.more, .scale17 .menu-panel a { font-size: 17px; }
+  .scale17 .icon-btn { font-size: 14px; }
+
+  /* Ruler at the right edge: where the header ends. */
+  .ruler { position: absolute; right: 0; top: 0; width: 4px; background: #C89B3C; opacity: .8; }
+
+  /* ---------- An open menu (frame D) ---------- */
+  .menu-panel { position: absolute; left: 10px; right: 10px; top: 66px; z-index: 5;
+                background: var(--color-base-100); border: 1px solid var(--color-base-300); border-radius: var(--radius-box);
+                box-shadow: 0 10px 30px rgba(0,0,0,.15); padding: 6px 0; }
+  .menu-panel a { display: flex; align-items: center; gap: 12px; padding: 0 18px; height: 50px; font-size: 17px;
+                  color: var(--color-base-content); text-decoration: none; }
+  .menu-panel a + a { border-top: 1px solid var(--color-base-200); }
+  .menu-panel .badge { margin-left: auto; font-size: 13px; color: #fff; background: var(--color-error);
+                       border-radius: 999px; padding: 2px 9px; }
+  .menu-panel .section { padding: 10px 18px 4px; font-size: 12.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--color-muted); border-top: 1px solid var(--color-base-300); margin-top: 4px; }
+  .shade { position: absolute; inset: 0; background: rgba(30,28,25,.25); z-index: 4; }
+</style>
+</head>
+<body>
+
+<!-- Icons (Heroicons outline, the set the app already uses). -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/></symbol>
+</svg>
+
+<div class="sheet">
+  <h1>Phone header: options</h1>
+  <p>Each frame is one phone screen. The yellow bar on the right edge shows how tall the header and category strip are.
+     The red dot means "new message" (it moves onto the Menu button). Today's header is about 255 px tall at 390 px wide.</p>
+
+  <!-- ===================== 390 px ===================== -->
+  <div class="row" data-width="390"></div>
+
+  <!-- ===================== 360 px ===================== -->
+  <p><strong>The same at 360 px</strong> (a smaller Android phone), to check nothing gets squeezed.</p>
+  <div class="row" data-width="360"></div>
+
+  <!-- ===================== Open menu ===================== -->
+  <p><strong>The Menu opened</strong> (same for every option): big rows, words, the red dot as a count beside Messages.</p>
+  <div class="row" data-width="menu"></div>
+
+  <!-- ===================== Sticky ===================== -->
+  <p><strong>Sticky header</strong> (A3): only the top row stays; the category strip scrolls with the page, to keep more room for the page.</p>
+  <div class="row" data-width="sticky"></div>
+</div>
+
+<!-- Frame templates: each option's header. The script below copies
+     them into a 390 and a 360 px phone with the same page underneath. -->
+<template id="opt-a" data-label="A · One row: logo, three labelled icons"
+          data-note="Logo with the name beside it; Search, Account and Menu as icons with a word under each. Search opens a box when tapped.">
+  <div class="top">
+    <a class="brand" style="--logo:46px"><img src="../../../priv/static/images/site/logo-v2-pastely-trimmed.png" alt=""><span class="wordmark" data-wave>localpalette</span></a>
+    <span class="spacer"></span>
+    <button class="icon-btn"><svg><use href="#i-search"/></svg>Search</button>
+    <button class="icon-btn"><svg><use href="#i-user"/></svg>Account</button>
+    <button class="icon-btn"><svg><use href="#i-menu"/></svg>Menu<span class="dot"></span></button>
+  </div>
+</template>
+
+<template id="opt-a2" data-label="A2 · Same, logo only"
+          data-note="As A without the name: more breathing room; the logo can be a little bigger.">
+  <div class="top">
+    <a class="brand" style="--logo:52px"><img src="../../../priv/static/images/site/logo-v2-pastely-trimmed.png" alt=""></a>
+    <span class="spacer"></span>
+    <button class="icon-btn"><svg><use href="#i-search"/></svg>Search</button>
+    <button class="icon-btn"><svg><use href="#i-user"/></svg>Account</button>
+    <button class="icon-btn"><svg><use href="#i-menu"/></svg>Menu<span class="dot"></span></button>
+  </div>
+</template>
+
+<template id="opt-a3" data-label="A3 · A2 with a search box"
+          data-note="Logo, a search box in the middle, then Account and Menu as labelled icons.">
+  <div class="top">
+    <a class="brand" style="--logo:46px"><img src="../../../priv/static/images/site/logo-v2-pastely-trimmed.png" alt=""></a>
+    <div class="search-box in-row" style="margin: 0 2px 0 4px"><svg><use href="#i-search"/></svg>Search art</div>
+    <button class="icon-btn"><svg><use href="#i-user"/></svg>Account</button>
+    <button class="icon-btn"><svg><use href="#i-menu"/></svg>Menu<span class="dot"></span></button>
+  </div>
+</template>
+
+<template id="opt-a4" data-label="A4 · A3 with icons only"
+          data-note="No words under Account and Menu; logo 40 px, less padding.">
+  <div class="top" style="padding:6px 8px 6px 12px">
+    <a class="brand" style="--logo:40px"><img src="../../../priv/static/images/site/logo-v2-pastely-trimmed.png" alt=""></a>
+    <div class="search-box in-row" style="margin: 0 4px 0 6px"><svg><use href="#i-search"/></svg>Search art</div>
+    <button class="icon-btn" style="height:44px;min-width:44px" aria-label="Account"><svg style="width:26px;height:26px"><use href="#i-user"/></svg></button>
+    <button class="icon-btn" style="height:44px;min-width:44px" aria-label="Menu"><svg style="width:26px;height:26px"><use href="#i-menu"/></svg><span class="dot"></span></button>
+  </div>
+</template>
+
+<template id="opt-a5" data-label="A5 · A3 tightened, words kept"
+          data-note="Same words as A3, but logo 40 px, words 13 px right under the icon, less padding.">
+  <div class="top" style="padding:4px 8px 4px 12px">
+    <a class="brand" style="--logo:40px"><img src="../../../priv/static/images/site/logo-v2-pastely-trimmed.png" alt=""></a>
+    <div class="search-box in-row" style="margin: 0 2px 0 6px"><svg><use href="#i-search"/></svg>Search art</div>
+    <button class="icon-btn" style="height:48px;gap:0;font-size:13px;line-height:1.1"><svg><use href="#i-user"/></svg>Account</button>
+    <button class="icon-btn" style="height:48px;gap:0;font-size:13px;line-height:1.1"><svg><use href="#i-menu"/></svg>Menu<span class="dot"></span></button>
+  </div>
+</template>
+
+<template id="opt-a6" data-label="A6 · A5 with one type scale" data-class="scale17"
+          data-note="Two text sizes only: 17 px for everything read or tapped (categories, search, text), 14 px for small words (under the icons).">
+  <div class="top" style="padding:4px 8px 4px 12px">
+    <a class="brand" style="--logo:40px"><img src="../../../priv/static/images/site/logo-v2-pastely-trimmed.png" alt=""></a>
+    <div class="search-box in-row" style="margin: 0 2px 0 6px"><svg><use href="#i-search"/></svg>Search art</div>
+    <button class="icon-btn" style="height:48px;gap:0;line-height:1.1"><svg><use href="#i-user"/></svg>Account</button>
+    <button class="icon-btn" style="height:48px;gap:0;line-height:1.1"><svg><use href="#i-menu"/></svg>Menu<span class="dot"></span></button>
+  </div>
+</template>
+
+<template id="opt-b" data-label="B · One row: logo, search box, Menu"
+          data-note="The search box is always visible, in the same row. No room for the name; Account goes into the Menu.">
+  <div class="top" style="gap:8px">
+    <a class="brand" style="--logo:46px"><img src="../../../priv/static/images/site/logo-v2-pastely-trimmed.png" alt=""></a>
+    <div class="search-box in-row"><svg><use href="#i-search"/></svg>Search art</div>
+    <button class="menu-btn"><svg><use href="#i-menu"/></svg>Menu<span class="dot"></span></button>
+  </div>
+</template>
+
+<template id="opt-c" data-label="C · Two rows: logo and buttons, then search"
+          data-note="Name under the logo (W1 idea); Account and Menu at the top right; full-width search box below. Tallest, but search is the most obvious.">
+  <div class="top">
+    <a class="brand stacked" style="--logo:44px;--wm:15px"><img src="../../../priv/static/images/site/logo-v2-pastely-trimmed.png" alt=""><span class="wordmark" data-wave>localpalette</span></a>
+    <span class="spacer"></span>
+    <button class="icon-btn"><svg><use href="#i-user"/></svg>Account</button>
+    <button class="menu-btn"><svg><use href="#i-menu"/></svg>Menu<span class="dot"></span></button>
+  </div>
+  <div class="search-row"><div class="search-box"><svg><use href="#i-search"/></svg>What are you looking for?</div></div>
+</template>
+
+<!-- The part below the header, the same in every frame. -->
+<template id="below">
+  <div class="cats"><span>All categories</span><span>Paintings</span><span>Sculptures</span><span>Jewelry</span><span>Pottery</span></div>
+</template>
+<template id="page">
+  <div class="page">
+    <img class="hero-img" src="../../../priv/static/images/site/hero-protectress.jpg" alt="">
+    <h2>Greater Victoria is brimming with art.</h2>
+    <p class="more">Explore the local art scene, support the artistic life of our community, or offer your own work to your neighbours.</p>
+    <h3 class="more">Popular categories</h3>
+    <div class="more tiles"><div></div><div></div><div></div><div></div></div>
+  </div>
+</template>
+
+<script>
+  // The site name's letters on a gentle wave, as Layouts.wordmark/1 does.
+  function wave(el) {
+    const letters = [...el.textContent];
+    const last = letters.length - 1;
+    el.textContent = "";
+    letters.forEach((letter, index) => {
+      const span = document.createElement("span");
+      span.className = "wave-letter";
+      const up = -2 * Math.sin(index / last * 2 * Math.PI);
+      span.style.transform = `translateY(${up.toFixed(2)}px) skewX(-5deg)`;
+      span.textContent = letter;
+      el.appendChild(span);
+    });
+  }
+
+  // Build one phone: the option's header inside the water "hat",
+  // then the page; mark the header's height with the ruler.
+  function phone(templateId, small, extra) {
+    const t = document.getElementById(templateId);
+    const box = document.createElement("div");
+    box.className = "frame-box";
+    const label = document.createElement("div");
+    label.className = "frame-label";
+    label.textContent = (extra && extra.label) || t.dataset.label;
+    const ph = document.createElement("div");
+    ph.className = "phone" + (small ? " small" : "") + (t.dataset.class ? " " + t.dataset.class : "");
+    const hat = document.createElement("div");
+    hat.className = "site-hat";
+    hat.innerHTML = '<div class="hat-photo"></div><div class="hat-fade"></div>';
+    hat.append(t.content.cloneNode(true), document.getElementById("below").content.cloneNode(true));
+    ph.append(hat, document.getElementById("page").content.cloneNode(true));
+    const ruler = document.createElement("div");
+    ruler.className = "ruler";
+    ph.append(ruler);
+    if (extra && extra.menu) ph.insertAdjacentHTML("beforeend", extra.menu);
+    const note = document.createElement("div");
+    note.className = "frame-note";
+    box.style.setProperty("--w", small ? "360px" : "390px");
+    box.append(label, ph);
+    box.querySelectorAll("[data-wave]").forEach(wave);
+    requestAnimationFrame(() => {
+      ruler.style.height = hat.offsetHeight + "px";
+      note.textContent = ((extra && extra.note) || t.dataset.note) + `  Header + categories: ${hat.offsetHeight} px.`;
+    });
+    box.append(note);
+    return box;
+  }
+
+  // A phone whose header row stays at the top while the page scrolls.
+  // scrollBy: how far down the page is scrolled (0 = top).
+  function stickyPhone(templateId, label, note, scrollBy) {
+    const t = document.getElementById(templateId);
+    const box = document.createElement("div");
+    box.className = "frame-box";
+    box.style.setProperty("--w", "390px");
+    const labelEl = document.createElement("div");
+    labelEl.className = "frame-label";
+    labelEl.textContent = label;
+    const ph = document.createElement("div");
+    ph.className = "phone scroll";
+    const top = document.createElement("div");
+    top.className = "sticky-top";
+    top.innerHTML = '<div class="hat-photo"></div><div class="hat-fade"></div>';
+    top.append(t.content.cloneNode(true));
+    const hat = document.createElement("div");
+    hat.className = "site-hat";
+    hat.append(document.getElementById("below").content.cloneNode(true));
+    ph.append(top, hat, document.getElementById("page").content.cloneNode(true));
+    const noteEl = document.createElement("div");
+    noteEl.className = "frame-note";
+    noteEl.textContent = note;
+    box.append(labelEl, ph, noteEl);
+    requestAnimationFrame(() => {
+      ph.scrollTop = scrollBy;
+      if (scrollBy > 0) top.classList.add("scrolled");
+    });
+    return box;
+  }
+
+  const options = ["opt-a5", "opt-a6", "opt-a3", "opt-a4", "opt-a", "opt-a2", "opt-b", "opt-c"];
+  const row390 = document.querySelector('[data-width="390"]');
+  const row360 = document.querySelector('[data-width="360"]');
+  options.forEach(id => { row390.append(phone(id, false)); row360.append(phone(id, true)); });
+
+  const menu = `
+    <div class="shade"></div>
+    <nav class="menu-panel">
+      <a>About us</a><a>Artists</a><a>Your account</a><a>Your shop</a>
+      <a>Orders</a><a>Messages <span class="badge">2 new</span></a>
+    </nav>`;
+  document.querySelector('[data-width="menu"]').append(
+    phone("opt-a3", false, { label: "Menu open (on top of A3)", note: "Order as agreed (W1). Admin appears last for admins.", menu })
+  );
+
+  document.querySelector('[data-width="sticky"]').append(
+    stickyPhone("opt-a3", "A3 sticky · at the top of the page",
+      "Same as A3 before scrolling. Scroll inside the frame to try it (live page).", 0),
+    stickyPhone("opt-a3", "A3 sticky · scrolled down",
+      "The header row stays; the category strip scrolls away with the page. A thin line and shadow show the edge.", 420)
+  );
+</script>
+</body>
+</html>
