@@ -127,7 +127,12 @@ before the page-by-page work)
   15 / 14 of 2026-10-22. Named sizes in `app.css`; pages use only
   those. Header first, then page by page with screenshots.
 - **Logo polish and the favicon**, with the designer (W1); also fixes
-  the 404 on the fingerprinted favicon.
+  the 404 on the fingerprinted favicon. Chosen 2026-12-27: the curled
+  seal on a round palette (`priv/static/images/site/seal-transparent.png`,
+  shown as the trimmed copy), 88px on the desktop, 40px on the phone.
+  Versions still to ask the designer for (heavier outline for small
+  sizes, favicon, ...) are in the doc "LocalPalette logo: versions
+  needed": https://claude.ai/artifact/UZbgiBPb5HjuyDieK1pqSR
 - **Tables become small cards on the phone** (W6, W8, #38): the
   dashboard's works table (its Edit / Archive links can't be seen held
   upright; also misaligned on the desktop), the sales table, the

@@ -1316,7 +1316,7 @@
      and site name near the left edge, search box and links near the
      right. Shared measurements, so the category bar and the admin strip
      can line up with the site name. */
-  .site-header, .category-bar, .admin-strip { --header-edge: 24px; --logo-size: 77px; --logo-gap: 10px; }
+  .site-header, .category-bar, .admin-strip { --header-edge: 24px; --logo-size: 88px; --logo-gap: 10px; }
    /* .site-header, .category-bar, .admin-strip { --header-edge: 24px; --logo-size: 66px; --logo-gap: 10px; } */
   .site-header { border-bottom: var(--border) solid var(--color-base-300); }
   .site-header-row { display: flex; align-items: center; gap: 20px; padding: 10px var(--header-edge); }

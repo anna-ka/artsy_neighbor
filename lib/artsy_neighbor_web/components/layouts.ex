@@ -59,7 +59,8 @@ defmodule ArtsyNeighborWeb.Layouts do
             aria-label={ArtsyNeighbor.platform_name() <> ", home page"}
           >
             <%!-- The logo is still a draft (the final one is being made). --%>
-            <img src={~p"/images/site/logo-v2-pastely-trimmed.png"} alt="" class="brand-logo" />
+            <%!-- <img src={~p"/images/site/logo-v2-pastely-trimmed.png"} alt="" class="brand-logo" /> --%>
+            <img src={~p"/images/site/seal-transparent-trimmed.png"} alt="" class="brand-logo" />
             <%!-- <img src={~p"/images/site/logo-3-linear-trimmed.png"} alt="" class="brand-logo" /> --%>
             <%!-- <img src={~p"/images/site/logo-draft.png"} alt="" class="brand-logo" /> --%>
             <.wordmark />
